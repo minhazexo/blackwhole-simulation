@@ -24,7 +24,7 @@ struct PhysicsParams {
     time: f32,                      // 4 bytes
     dt: f32,                        // 4 bytes
     frame_index: u32,               // 4 bytes
-    _pad: u32,                      // 4 bytes -> 32 byte align
+    disk_flags: u32,                // byte 28, see diskFlags()
 };
 // Total: 32 bytes
 

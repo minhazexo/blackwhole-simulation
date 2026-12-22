@@ -54,7 +54,7 @@ export const BenchmarkResults = memo(function BenchmarkResults({
         initial={{ y: 15, opacity: 0, scale: 0.98 }}
         animate={{ y: 0, opacity: 1, scale: 1 }}
         exit={{ y: 15, opacity: 0, scale: 0.98 }}
-        className="relative group w-full max-w-[320px] overflow-hidden rounded-3xl liquid-glass border border-white/10 shadow-2xl"
+        className="relative group w-full max-w-[320px] max-h-[calc(100dvh-2rem)] overflow-y-auto overflow-x-hidden rounded-3xl liquid-glass border border-white/10 shadow-2xl"
       >
         {/* Liquid Glass Infrastructure */}
         <div className="absolute inset-0 liquid-glass-highlight z-1 pointer-events-none" />

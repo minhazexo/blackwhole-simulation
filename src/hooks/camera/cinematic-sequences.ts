@@ -1,3 +1,4 @@
+import type { ViewpointDef } from "@/config/viewpoints.config";
 import { clampAndValidate, isValidNumber } from "@/utils/validation";
 import { SCHWARZSCHILD_RADIUS_SOLAR } from "@/physics/constants";
 import {
@@ -56,49 +57,12 @@ export interface DiveFrame {
   phiWobble: number;
 }
 
-/** Per-frame deltas for a dwelling orbit-type viewpoint (slow majestic orbit). */
-export interface DwellOrbitStep {
-  dTheta: number;
-  dPhi: number;
-  breathe: number;
-}
-
-/** Per-frame deltas for a dwelling drift-type viewpoint (gentle meditative drift). */
-export interface DwellDriftStep {
-  dTheta: number;
-  dPhi: number;
-  pulse: number;
-}
-
 /**
  * Hermite smoothstep for act transitions (no pops or sudden changes).
  */
 export function smoothstep(edge0: number, edge1: number, x: number): number {
   const v = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return v * v * (3 - 2 * v);
-}
-
-/**
- * Quartic ease-in-out: smooth acceleration then deceleration (viewpoint fly).
- */
-export function quarticEaseInOut(progress: number): number {
-  return progress < 0.5
-    ? 8 * progress * progress * progress * progress
-    : 1 - Math.pow(-2 * progress + 2, 4) / 2;
-}
-
-/**
- * Quartic ease-out: stronger initial pull, very gentle deceleration (recovery).
- */
-export function quarticEaseOut(progress: number): number {
-  return 1.0 - Math.pow(1.0 - progress, 4);
-}
-
-/**
- * Accelerating convergence rate for the post-cinematic recovery.
- */
-export function recoveryLerpRate(ease: number): number {
-  return 0.05 + ease * 0.06;
 }
 
 /**
@@ -129,42 +93,43 @@ export function computeViewpointFlyPose(
 }
 
 /**
- * Per-frame deltas for a dwelling orbit-type viewpoint:
- * slow majestic orbit + subtle breathing oscillation + organic micro-wobble.
+ * Sample a scene by elapsed time. Motion stays on the stated radius and
+ * latitude. In particular an edge-on view must never drift off the plane.
  */
-export function orbitDwellStep(
-  dwellT: number,
-  speed: number,
-  dt: number,
-): DwellOrbitStep {
-  const dTheta =
-    dt * speed +
-    Math.sin(dwellT * 0.31) * 0.003 +
-    Math.cos(dwellT * 0.17) * 0.002;
-  const dPhi =
-    Math.cos(dwellT * 0.23) * 0.002 + Math.sin(dwellT * 0.41) * 0.001;
-  const breathe = Math.sin(dwellT * 0.5) * 0.1;
-  return { dTheta, dPhi, breathe };
-}
-
-/**
- * Per-frame deltas for a dwelling drift-type viewpoint:
- * gentle meditative drift + very subtle zoom pulse.
- */
-export function driftDwellStep(dwellT: number): DwellDriftStep {
-  const dTheta = Math.sin(dwellT * 0.2) * 0.004;
-  const dPhi = Math.cos(dwellT * 0.15) * 0.003;
-  const pulse = Math.sin(dwellT * 0.3) * 0.002;
-  return { dTheta, dPhi, pulse };
+export function viewpointPose(
+  from: CameraPose,
+  scene: ViewpointDef,
+  seconds: number,
+  reduced = false,
+): CameraPose {
+  if (reduced) return scene.camera;
+  if (seconds < VIEWPOINT_FLY_DURATION) {
+    return computeViewpointFlyPose(
+      from,
+      scene.camera,
+      smoothstep(0, VIEWPOINT_FLY_DURATION, seconds),
+    );
+  }
+  const t = seconds - VIEWPOINT_FLY_DURATION;
+  const { type, speed = 0 } = scene.animation;
+  // Ramp up the orbit speed at arrival. Drift is bounded even in a single
+  // viewpoint that the visitor leaves open indefinitely.
+  const angle =
+    type === "orbit"
+      ? speed * (t - 1 + Math.exp(-t))
+      : type === "drift"
+        ? speed * (1 - Math.cos(t * 0.4))
+        : 0;
+  return { ...scene.camera, theta: scene.camera.theta + angle };
 }
 
 /**
  * 4-act orbit keyframes for "THE GRAND SURVEY".
  * Act 1: The Reveal (0-15s). Act 2: The Descent & Sweep (15-45s).
  * Act 3: The Close Pass (45-75s). Act 4: The Contemplation (75-120s).
- * Keplerian speed variation, dramatic vertical sweeps, and zoom breathing.
+ * Camera speed and viewing angle are choreographed for the tour.
  */
-export function computeOrbitFrame(t: number, mass: number): OrbitFrame {
+export function computeOrbitFrame(t: number): OrbitFrame {
   const ACT1_END = 15.0; // The Reveal
   const ACT2_END = 45.0; // The Descent & Sweep
   const ACT3_END = 75.0; // The Close Pass
@@ -174,7 +139,7 @@ export function computeOrbitFrame(t: number, mass: number): OrbitFrame {
   let targetPhi: number;
   let orbitSpeed: number;
 
-  const minSafe = Math.max(15.0, mass * 3.5);
+  const minSafe = 15; // Distance is already in Schwarzschild radii.
 
   if (t < ACT1_END) {
     // ACT 1: THE REVEAL -- Pull back to wide establishing shot
@@ -197,15 +162,14 @@ export function computeOrbitFrame(t: number, mass: number): OrbitFrame {
     const ease = smoothstep(0, 1, actProgress);
 
     // Come closer and back to disk plane
-    targetDist = minSafe + 18.0 - ease * 10.0; // 41 -> 23 Rs
+    targetDist = minSafe + 26.0 - ease * 18.0; // 41 -> 23 Rs
     // Descend back toward equatorial view
     const overheadAngle = (70 * Math.PI) / 180;
-    targetPhi =
-      overheadAngle + (DEFAULT_VERTICAL_ANGLE - overheadAngle) * ease;
+    targetPhi = overheadAngle + (DEFAULT_VERTICAL_ANGLE - overheadAngle) * ease;
     // Speed up as we get closer (Kepler's 2nd law feel)
     orbitSpeed = 0.25 + ease * 0.3; // 0.25 -> 0.55 rad/s
   } else if (t < ACT3_END) {
-    // ACT 3: THE CLOSE PASS -- Skim near the photon sphere
+    // ACT 3: THE CLOSE PASS -- nearest approach at 34 M
     const actProgress = (t - ACT2_END) / (ACT3_END - ACT2_END);
 
     // Elliptical path: close periapsis at center of act, wider at edges
@@ -225,7 +189,7 @@ export function computeOrbitFrame(t: number, mass: number): OrbitFrame {
     const ease = smoothstep(0, 1, actProgress);
 
     // Pull way back for the "big picture" moment
-    targetDist = minSafe + 10.0 + ease * 18.0; // 25 -> 43 Rs
+    targetDist = minSafe + 8.0 + ease * 20.0; // 23 -> 43 Rs
     // Gentle rise for a slightly elevated perspective
     const contemplativeAngle = (85 * Math.PI) / 180;
     targetPhi =
@@ -247,20 +211,15 @@ export function orbitFeel(t: number): OrbitFeel {
   const breathe = Math.sin(t * 0.7) * 0.3;
 
   // "Handheld" micro-wobble (2-axis) for realism
-  const wobbleX =
-    Math.sin(t * 0.31) * 0.008 + Math.cos(t * 0.17) * 0.005;
-  const wobbleY =
-    Math.cos(t * 0.23) * 0.006 + Math.sin(t * 0.41) * 0.004;
+  const wobbleX = Math.sin(t * 0.31) * 0.008 + Math.cos(t * 0.17) * 0.005;
+  const wobbleY = Math.cos(t * 0.23) * 0.006 + Math.sin(t * 0.41) * 0.004;
 
   return { breathe, wobbleX, wobbleY };
 }
 
 /**
- * 3-act dive dynamics for "THE DESCENT INTO GARGANTUA".
- * Act 1: The Hesitation (0-8s) -- Deep breath before the fall
- * Act 2: The Commitment (8-20s) -- Point of no return
- * Act 3: The Maelstrom (20s+) -- Physics takes over
- * Each act has escalating gravitational intensity ("Nolan pacing").
+ * Directed camera spiral in three stages. Acceleration and wobble are
+ * artistic controls. The tour stops outside the Kerr horizon.
  */
 export function computeDiveFrame(t: number): DiveFrame {
   const ACT1_END = 8.0;
@@ -272,8 +231,6 @@ export function computeDiveFrame(t: number): DiveFrame {
 
   if (t < ACT1_END) {
     // ACT 1: THE HESITATION
-    // Almost no gravity. Camera floats. You feel weightless.
-    // A slight pull-back even, for the "establishing wide."
     const actProgress = t / ACT1_END;
     gravityScale = 3.0 + actProgress * 3.0; // 3 -> 6 (gentle)
     phiDriftRate = 0.05; // Very slow tilt
@@ -282,7 +239,6 @@ export function computeDiveFrame(t: number): DiveFrame {
     thetaWobble = Math.sin(t * 0.4) * 0.003;
   } else if (t < ACT2_END) {
     // ACT 2: THE COMMITMENT
-    // Gravity becomes real. The spiral tightens. No turning back.
     const actProgress = (t - ACT1_END) / (ACT2_END - ACT1_END);
     gravityScale = 6.0 + actProgress * 12.0; // 6 -> 18
     phiDriftRate = 0.1 + actProgress * 0.15; // Accelerating tilt
@@ -291,8 +247,6 @@ export function computeDiveFrame(t: number): DiveFrame {
     thetaWobble = Math.sin(t * 0.8) * 0.005 * (1 + actProgress);
   } else {
     // ACT 3: THE MAELSTROM
-    // Full Newtonian fury. The vortex consumes everything.
-    // Gravity is overwhelming. Spin is frantic.
     const actDuration = t - ACT2_END;
     const intensity = Math.min(actDuration * 0.15, 1.0); // Ramps over ~7s
     gravityScale = 18.0 + intensity * 20.0; // 18 -> 38

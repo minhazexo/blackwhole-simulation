@@ -20,7 +20,7 @@ use gravitas::geodesic::{
 };
 use gravitas::invariants;
 use gravitas::metric::kerr::CoordinateSystem;
-use gravitas::metric::{Kerr, Metric, Orbit};
+use gravitas::metric::{Kerr, Metric};
 use gravitas::physics::{disk, spectrum};
 
 use js_sys::Float32Array;
@@ -125,7 +125,7 @@ impl PhysicsEngine {
     }
 
     pub fn compute_isco(&self) -> f64 {
-        self.metric_bl.isco(Orbit::Prograde)
+        disk::disk_isco(&self.metric_bl)
     }
 
     pub fn compute_photon_sphere(&self) -> f64 {
@@ -212,7 +212,6 @@ impl PhysicsEngine {
     }
 
     /// Returns the [min_alpha, max_alpha] horizontal extents of the shadow.
-    /// This is used to drive the D-shape flattening in the shader.
     pub fn compute_shadow_shift(&self, theta_obs: f64) -> Vec<f32> {
         let curve = gravitas::physics::shadow::bardeen_shadow(&self.metric_bl, theta_obs, 32);
         let mut min_a = 0.0;
@@ -536,8 +535,15 @@ impl PhysicsEngine {
             if r_cam > 0.0 {
                 let cos_theta = self.camera.position.y / r_cam;
                 let theta_obs = cos_theta.acos(); // [0, PI]
+                // Kerr emits two branches. Sample the whole closed curve
+                // inside the shared block, without cutting off its lower arc.
+                let samples = if self.metric_bl.a().abs() < 1e-10 {
+                    SHADOW_CURVE_MAX_POINTS
+                } else {
+                    SHADOW_CURVE_MAX_POINTS / 2
+                };
                 let curve =
-                    gravitas::physics::shadow::bardeen_shadow(&self.metric_bl, theta_obs, 32);
+                    gravitas::physics::shadow::bardeen_shadow(&self.metric_bl, theta_obs, samples);
 
                 // Clear the curve region so old frames don't leave ghost
                 // segments. The bound stays inside PHYSICS.

@@ -1,95 +1,64 @@
 /**
- * Regression tests for the accretion-disk appearance model.
- *
- * The disk used to be coloured by a single global slider colour, so the whole
- * disk read as silver at high temperatures even though the reference frame
- * (public/Disk Data/Blackwhole.jpg) is a warm gold ribbon with a white-hot
- * rim. The photon ring used to be a hard-coded saturated orange ellipse.
- * These tests lock in the model that reproduces the reference frame.
+ * Opening composition and shader wiring. The opt-in WebGL tests measure
+ * pixel colors and compare the silhouette against analytic photon orbits.
  */
-
 import { describe, it, expect } from "vitest";
 import { DISK_CHUNK } from "@/shaders/blackhole/chunks/disk";
 import { fragmentShaderSource } from "@/shaders/blackhole/fragment.glsl";
-import { REFERENCE_SHOT } from "@/config/reference-shot.config";
-import { DEFAULT_PARAMS } from "@/types/simulation";
+import {
+  REFERENCE_SHOT,
+  REFERENCE_SHOT_FEATURES,
+} from "@/config/reference-shot.config";
+import { DEFAULT_PARAMS, diskFlags } from "@/types/simulation";
+import { PHYSICS_PARAM_SIZE, writePhysicsParams } from "@/types/webgpu";
+import { iscoRadius } from "@/physics/kerr";
 
-function readAnchor(name: string): [number, number, number] {
-  const match = DISK_CHUNK.match(
-    new RegExp(`vec3\\s+${name}\\s*=\\s*vec3\\(([^)]+)\\)`),
-  );
-  const raw = match && match[1];
-  expect(raw, `ramp anchor "${name}" not found`).toBeTypeOf("string");
-  const parts = String(raw)
-    .split(",")
-    .map((v) => Number.parseFloat(v.trim()));
-  expect(parts).toHaveLength(3);
-  const [r, g, b] = parts;
-  if (r === undefined || g === undefined || b === undefined) {
-    throw new Error(`ramp anchor "${name}" is malformed`);
-  }
-  return [r, g, b];
-}
-
-describe("accretion disk colour model", () => {
-  it("keeps the blackbody ramp ordered red -> orange -> yellow -> white", () => {
-    const red = readAnchor("red");
-    const orange = readAnchor("orange");
-    const yellow = readAnchor("yellow");
-    const white = readAnchor("white");
-
-    // Each step warms: the green channel rises all the way to the white
-    // anchor, which is what keeps the ramp a blackbody progression.
-    expect(orange[1]).toBeGreaterThan(red[1]);
-    expect(yellow[1]).toBeGreaterThan(orange[1]);
-    expect(white[1]).toBeGreaterThan(yellow[1]);
-    expect(white[0]).toBeGreaterThanOrEqual(0.99);
-  });
-
-  it("keeps the hot anchor warm so clipped highlights do not render silver", () => {
-    const white = readAnchor("white");
-    // A neutral (or blue) white anchor desaturates to silver in the tone
-    // mapper; the reference frame's hottest pixels are warm (252, 247, 225).
-    expect(white[0]).toBeGreaterThan(0.95);
-    expect(white[1]).toBeGreaterThan(0.85);
-    expect(white[2]).toBeLessThan(0.9);
-  });
-
-  it("colours the disk from the local (radial) temperature", () => {
-    expect(DISK_CHUNK).toContain("radialTempGradient");
-    expect(DISK_CHUNK).toContain("localTemp");
-    // The old model mixed one global slider colour into the whole disk.
-    expect(DISK_CHUNK).not.toContain("localColorInfluence");
+describe("accretion disk transfer", () => {
+  it("uses the local radial temperature profile and the observed frequency", () => {
+    expect(DISK_CHUNK).toContain("textureLod(u_diskLUT");
+    expect(DISK_CHUNK).toContain("diskTemperature(r, isco) * g");
+    expect(DISK_CHUNK).toContain("blackbody(observedK)");
     expect(DISK_CHUNK).not.toContain("globalTemperatureColor");
   });
 
-  it("does not draw the photon ring as a saturated orange ellipse", () => {
+  it("attenuates the background by foreground absorption", () => {
+    expect(DISK_CHUNK).toContain("1.0 - exp(-tau * textureGain)");
+    expect(fragmentShaderSource).toContain(
+      "background * (1.0 - accumulatedAlpha)",
+    );
+  });
+
+  it("enhances lensed disk images without drawing an extra ellipse", () => {
     expect(fragmentShaderSource).not.toContain("vec3(0.92, 0.24, 0.05)");
-    expect(fragmentShaderSource).toContain("photonTint");
+    expect(fragmentShaderSource).not.toContain("distToPhotonRing");
+    expect(fragmentShaderSource).not.toContain("kerr_shadow_radius");
+    expect(DISK_CHUNK).toContain("ENABLE_PHOTON_GLOW");
   });
 });
 
 describe("reference-shot disk composition", () => {
-  it("opens on the reference frame's disk temperature", () => {
-    expect(REFERENCE_SHOT.disk.temperatureK).toBe(10000);
+  it("uses a visible thermal scale for a warm opening shot", () => {
     expect(DEFAULT_PARAMS.diskTemp).toBe(REFERENCE_SHOT.disk.temperatureK);
+    expect(DEFAULT_PARAMS.diskTemp).toBeGreaterThan(3000);
+    expect(DEFAULT_PARAMS.diskTemp).toBeLessThan(6500);
+    expect(REFERENCE_SHOT.disk.gain).toBeGreaterThan(0);
   });
 
-  it("keeps the disk exposure inside the band that does not clip the rim", () => {
-    // The strands are thin and sparse, so the disk needs a high exposure to
-    // reach the reference frame's brightness; the bound keeps the hottest
-    // pixels just above the ACES knee instead of clipping every highlight to
-    // white (which is what turned the disk silver instead of gold).
-    expect(REFERENCE_SHOT.disk.gain).toBeGreaterThan(8);
-    expect(REFERENCE_SHOT.disk.gain).toBeLessThanOrEqual(32);
+  it("opens outside a thin, optically active disk", () => {
+    const { spin, zoom, diskScaleHeight, diskDensity, diskSize } =
+      DEFAULT_PARAMS;
+    expect(diskSize).toBeGreaterThan(iscoRadius(1, spin, spin >= 0));
+    expect(2 * zoom).toBeGreaterThan(diskSize);
+    expect(diskScaleHeight).toBeGreaterThan(0);
+    expect(diskScaleHeight).toBeLessThan(0.1);
+    expect(diskDensity).toBeGreaterThan(0);
   });
 
-  it("places the photon ring on the critical impact parameter", () => {
-    // The ring is the lensed image of the photon sphere, so it belongs on the
-    // shadow's edge (the critical impact parameter). Measuring it from the
-    // ray's final position made the rim flicker and disappear.
-    expect(fragmentShaderSource).toContain("kerr_shadow_radius");
-    expect(fragmentShaderSource).not.toContain("distToPhotonRing");
+  it("uses physical lensing and includes approaching-side Doppler beaming", () => {
+    expect(DEFAULT_PARAMS.lensing).toBe(1);
+    expect(REFERENCE_SHOT_FEATURES.gravitationalLensing).toBe(true);
+    expect(REFERENCE_SHOT_FEATURES.dopplerBeaming).toBe(true);
+    expect(REFERENCE_SHOT_FEATURES.relativisticJets).toBe(false);
   });
 
   it("derives the page defaults from the reference-shot composition", () => {
@@ -97,5 +66,39 @@ describe("reference-shot disk composition", () => {
     expect(DEFAULT_PARAMS.diskScaleHeight).toBe(
       REFERENCE_SHOT.disk.scaleHeight,
     );
+    expect(DEFAULT_PARAMS.verticalAngle).toBe(
+      REFERENCE_SHOT.camera.verticalAngleDeg,
+    );
+    expect(DEFAULT_PARAMS.roll).toBe(REFERENCE_SHOT.camera.rollDeg);
   });
+});
+
+describe("disk timing controls", () => {
+  it("defaults to delayed emission without a tracer", () => {
+    expect(diskFlags(DEFAULT_PARAMS)).toBe(0);
+    expect(diskFlags({})).toBe(0);
+  });
+
+  it.each([
+    [true, true, 1],
+    [false, false, 2],
+    [true, false, 3],
+    [false, true, 0],
+  ] as const)(
+    "packs hotSpot=%s and lightTravelTime=%s in the last WebGPU word",
+    (hotSpot, lightTravelTime, bits) => {
+      const words = new Uint32Array(PHYSICS_PARAM_SIZE / 4);
+      writePhysicsParams(new Float32Array(words.buffer), {
+        mass: 1,
+        spin: 0.8,
+        resolution: [800, 600],
+        time: 12,
+        dt: 0.01,
+        frameIndex: 103,
+        diskFlags: diskFlags({ hotSpot, lightTravelTime }),
+      });
+      expect(words[6]).toBe(103);
+      expect(words[7]).toBe(bits);
+    },
+  );
 });

@@ -17,6 +17,7 @@ const renderPresetButton = (
   <button
     key={key}
     onClick={onClick}
+    aria-pressed={isActive}
     className={`
       flex items-center justify-center p-1.5 px-2.5 rounded-lg border transition-all duration-300 relative group/btn overflow-hidden
       ${
@@ -27,7 +28,7 @@ const renderPresetButton = (
     `}
   >
     <span
-      className={`text-[7.5px] uppercase font-black tracking-[0.1em] truncate transition-colors duration-300 ${isActive ? "text-white" : "text-white/70"}`}
+      className={`text-[10px] uppercase font-black tracking-[0.1em] truncate transition-colors duration-300 ${isActive ? "text-white" : "text-white/70"}`}
     >
       {label}
     </span>
@@ -83,14 +84,14 @@ export const PerformanceTab = ({
             }
           `}
         >
-          <span className="text-[7.5px] uppercase font-black tracking-[0.1em] truncate">
+          <span className="text-[10px] uppercase font-black tracking-[0.1em] truncate">
             Auto-Tune {autoTune ? "On" : "Off"}
           </span>
-          <span className="ml-auto text-[7px] font-mono uppercase tracking-widest text-white/40">
+          <span className="ml-auto text-[10px] font-mono uppercase tracking-widest text-white/40">
             {!autoTune ? "locked" : "may lower quality"}
           </span>
           <div
-            className={`w-4.5 h-2 rounded-full border transition-all duration-300 shrink-0 relative ${
+            className={`w-[18px] h-2 rounded-full border transition-all duration-300 shrink-0 relative ${
               autoTune
                 ? "bg-white/20 border-white/30"
                 : "bg-white/5 border-white/10"
@@ -181,14 +182,11 @@ export const PerformanceTab = ({
       </div>
 
       <div className="p-3.5 sm:p-5 bg-white/[0.02] border border-white/5 rounded-2xl">
-        <SectionHeader label="Display Precision" />
-        <div className="space-y-4">
-          <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5">
-            <p className="text-[7.5px] text-white/30 uppercase tracking-widest leading-relaxed">
-              Spectral precision and volumetric scattering density limit.
-            </p>
-          </div>
-        </div>
+        <SectionHeader label="Render scale" />
+        <p className="text-xs text-white/70 leading-relaxed">
+          Lower the scale for faster frames. With Auto-Tune on, the scale sets
+          the upper limit. Software rendering also limits the pixel count.
+        </p>
       </div>
     </>
   );

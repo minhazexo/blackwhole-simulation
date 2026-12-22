@@ -12,6 +12,8 @@ import { usePhysicsState } from "@/hooks/usePhysicsState";
 
 interface TelemetryProps {
   params: SimulationParams;
+  inclination?: number;
+  zoom?: number;
   metrics?: PerformanceMetrics;
   budgetUsage?: number;
 }
@@ -32,11 +34,16 @@ function fixedWidth(
 // ~10Hz idle App renders (camera syncs) skip this subtree entirely.
 export const Telemetry = memo(function Telemetry({
   params,
+  inclination,
+  zoom,
   metrics,
   budgetUsage = 0,
 }: TelemetryProps) {
-  const { eventHorizonRadius, timeDilation, redshift } =
-    usePhysicsState(params);
+  const { eventHorizonRadius, timeDilation, redshift } = usePhysicsState(
+    params,
+    inclination,
+    zoom,
+  );
 
   // Determine FPS opacity based on thresholds
   const getFPSOpacity = (fps: number): string => {
@@ -46,21 +53,21 @@ export const Telemetry = memo(function Telemetry({
   };
 
   return (
-    <div className="flex flex-col items-end gap-1 px-2 sm:px-0">
-      <div className="flex flex-nowrap justify-end gap-5 md:gap-10 text-right overflow-x-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none] [-ms-overflow-style:none]">
+    <div className="simulation-metrics">
+      <div className="metric-strip">
         {[
           {
             label: "FPS",
             value: metrics?.rollingAverageFPS ?? metrics?.currentFPS,
-            unit: "hz",
+            unit: "",
             opacity: getFPSOpacity(
               metrics?.rollingAverageFPS ?? metrics?.currentFPS ?? 0,
             ),
           },
           {
             label: "Quality",
-            value: metrics?.quality,
-            unit: "lvl",
+            value: metrics?.quality ?? params.features?.rayTracingQuality,
+            unit: "",
           },
           {
             label: "Horizon",
@@ -69,7 +76,7 @@ export const Telemetry = memo(function Telemetry({
           },
           {
             label: "Redshift",
-            value: `z=${fixedWidth(redshift, 6, 2)}`,
+            value: fixedWidth(redshift, 6, 2),
           },
           {
             label: "Dilation",
@@ -78,14 +85,12 @@ export const Telemetry = memo(function Telemetry({
           },
         ].map((item, idx) => (
           <div key={idx} className="flex flex-col items-end">
-            <span className="text-[7px] md:text-[8px] text-white/80 font-mono font-bold uppercase tracking-[0.2em] mb-0.5">
-              {item.label}
-            </span>
+            <span className="metric-name">{item.label}</span>
             <div className="flex items-baseline gap-0.5">
               <span
-                className={`font-mono text-[11px] md:text-base font-black tabular-nums transition-colors duration-500 ${item.opacity || "text-white/95"}`}
+                className={`font-mono text-[13px] md:text-base font-medium tabular-nums transition-colors duration-500 ${item.opacity || "text-white/95"}`}
               >
-                {item.value || "---"}
+                {item.value ?? "—"}
               </span>
               {item.unit && (
                 <span className="text-[8px] md:text-[9px] text-white/70 font-mono uppercase">

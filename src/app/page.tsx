@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronUp, Compass } from "lucide-react";
+import { ChevronUp, Compass, Atom, X } from "lucide-react";
 import { WebGLCanvas } from "@/components/canvas/WebGLCanvas";
 import { WebGPUCanvas } from "@/components/canvas/WebGPUCanvas";
 import ErrorBoundary from "@/components/debug/ErrorBoundary";
@@ -62,6 +62,7 @@ const BekensteinHawkingReadout = dynamic(
   { ssr: false },
 );
 
+import { iscoRadius } from "@/physics/kerr";
 import { useCamera } from "@/hooks/useCamera";
 import { useBenchmark } from "@/hooks/useBenchmark";
 import { useKeyboard } from "@/hooks/useKeyboard";
@@ -77,7 +78,7 @@ import { getPreset } from "@/config/feature-flags";
 import type { RayTracingQuality } from "@/types/features";
 import { settingsStorage } from "@/storage/settings";
 import { REFERENCE_SHOT_FEATURES } from "@/config/reference-shot.config";
-import { useWebGPUSupport } from "@/hooks/useWebGPUSupport";
+import { physicsBridge } from "@/engine/physics-bridge";
 import { useAudio } from "@/hooks/useAudio";
 import { SOLAR_MASS } from "@/physics/constants";
 import { WasmLoadingOverlay } from "@/components/ui/WasmLoadingOverlay";
@@ -86,7 +87,6 @@ import { PhysicsGuide } from "@/seo/PhysicsGuide";
 const App = () => {
   const { isMobile } = useMobileOptimization();
   const { applyPreset } = usePresets();
-  const { isSupported: isWebGPUSupported } = useWebGPUSupport();
   const hardwareSupport = useHardwareSupport();
 
   const [params, setParams] = useState<SimulationParams>(() => {
@@ -198,6 +198,9 @@ const App = () => {
 
   const {
     mouse,
+    cameraState,
+    goToTourIndex,
+    reducedMotion,
     handleMouseDown,
     handleMouseMove,
     handleMouseUp,
@@ -214,7 +217,7 @@ const App = () => {
     isCinematic,
     cinematicMode,
     currentViewpointId,
-    currentViewpointDef,
+
     tourIndex,
     tourTotal,
     nextViewpoint,
@@ -227,15 +230,50 @@ const App = () => {
   const [showDebug, setShowDebug] = useState(false);
   const toggleDebug = useCallback(() => setShowDebug((prev) => !prev), []);
 
-  // Quantum visualization toggle (illustrative, per ADR-0026). Default
-  // off; the operator opts in via the keyboard shortcut Q. The panels
-  // render Bekenstein-Hawking thermodynamics (entropy, area, T_H,
-  // evaporation lifetime) and the Planck-shape Hawking spectrum.
   const [showQuantum, setShowQuantum] = useState(false);
-  // Stellar-mass default for the readout: 10 M_sun gives T_H ≈ 6e-9 K
-  // and a plot peak in the radio band, which makes the operator's
-  // "quantum effects" overlay visually meaningful at any spin.
-  const QUANTUM_DEMO_MASS_KG = 10 * SOLAR_MASS;
+  const [comparisonSpin, setComparisonSpin] = useState<number | null>(null);
+  const quantumMassKg = params.mass * SOLAR_MASS;
+  // Playback may temporarily need the optical renderer, even if the user
+  // entered from the embedding view or disabled the disk in a preset.
+  const viewParams = useMemo<SimulationParams>(() => {
+    if (!isCinematic) return params;
+    const features = params.features ?? REFERENCE_SHOT_FEATURES;
+    const spin = comparisonSpin ?? params.spin;
+    return {
+      ...params,
+      spin,
+      diskDensity:
+        params.diskDensity > 0
+          ? params.diskDensity
+          : DEFAULT_PARAMS.diskDensity,
+      diskSize:
+        params.diskSize > iscoRadius(1, spin, spin >= 0)
+          ? params.diskSize
+          : DEFAULT_PARAMS.diskSize,
+      lensing: 1,
+      features: {
+        ...features,
+        spacetimeVisualization: false,
+        gravitationalLensing: true,
+        rayTracingQuality:
+          features.rayTracingQuality === "off"
+            ? "medium"
+            : features.rayTracingQuality,
+        accretionDisk: true,
+        dopplerBeaming: true,
+      },
+    };
+  }, [isCinematic, params, comparisonSpin]);
+  function preparePlayback() {
+    setComparisonSpin(null);
+    setIsCompact(true);
+    setShowQuantum(false);
+  }
+  function playGuidedTour() {
+    preparePlayback();
+    startAllViewpointsTour();
+  }
+  const hudVisible = showUI && !isCinematic && !isInfoExpanded && isCompact;
 
   // Phase 7: Keyboard shortcuts for accessibility
   useKeyboard({
@@ -246,6 +284,7 @@ const App = () => {
     toggleDebug,
     stopCinematic,
     isTourActive: cinematicMode === "viewpoints-tour",
+    isCinematic,
     onTourNext: nextViewpoint,
     onTourPrev: prevViewpoint,
     onToggleTourPause: toggleTourPause,
@@ -264,22 +303,17 @@ const App = () => {
         setForceShowCompat(true);
       }
 
-      // If WebGL is software-only (CPU rendering), prefer WebGPU if available.
-      // Software WebGL (llvmpipe/SwiftShader) runs at ~10-15 FPS for ray marching.
-      const effectiveWebGPU = hardwareSupport.isSoftwareWebGL
-        ? (isWebGPUSupported ?? false)
-        : (isWebGPUSupported ?? false);
-
-      if (requested && effectiveWebGPU) {
-        setUseWebGPU(true);
-      } else if (hardwareSupport.isSoftwareWebGL && effectiveWebGPU) {
-        // Auto-enable WebGPU when software WebGL is detected
-        setUseWebGPU(true);
-      } else {
-        setUseWebGPU(false);
-      }
+      // The experimental compute path has a separate feature set. Keep
+      // the complete WebGL scene on CPU adapters unless explicitly requested.
+      setUseWebGPU(
+        hardwareSupport.webgpu && (requested || !hardwareSupport.webgl),
+      );
     }
-  }, [isWebGPUSupported, hardwareSupport.isSoftwareWebGL]);
+  }, [hardwareSupport.webgpu, hardwareSupport.webgl]);
+
+  useEffect(() => {
+    physicsBridge.updateParameters(viewParams.mass, viewParams.spin);
+  }, [viewParams.mass, viewParams.spin]);
 
   // SELF-HEALING: If hardware IS supported, force-hide the HUD and clean URL
   useEffect(() => {
@@ -298,8 +332,6 @@ const App = () => {
   useEffect(() => {
     let cancelled = false;
     // Trigger Physics Bridge Initialization
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { physicsBridge } = require("@/engine/physics-bridge");
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     physicsBridge.ensureInitialized().catch((err: any) => {
       if (cancelled) return;
@@ -355,7 +387,7 @@ const App = () => {
       detachVisibility();
       unsubscribeStatus();
     };
-  }, [isWebGPUSupported]);
+  }, []);
 
   // ── Background Audio ──
   const {
@@ -372,8 +404,6 @@ const App = () => {
     // Retry: restart the worker, then clear the banner on success.
     // On failure keep the banner (status already flips to "failed").
     try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const { physicsBridge } = require("@/engine/physics-bridge");
       await physicsBridge.restartWorker();
       setPhysicsError(null);
     } catch {
@@ -406,7 +436,7 @@ const App = () => {
 
   return (
     <div
-      className="relative w-full h-screen bg-black overflow-hidden select-none font-sans text-white"
+      className="simulation-root relative w-full h-dvh bg-black overflow-hidden select-none font-sans text-white"
       data-perf-degraded={perfDegraded ? "true" : "false"}
       onClick={handleAudioInteraction}
       onTouchStart={handleAudioInteraction}
@@ -421,9 +451,9 @@ const App = () => {
       />
 
       {(forceShowCompat ||
-        (hardwareSupport.isReady && !hardwareSupport.webgl)) && (
-        <CompatibilityHUD />
-      )}
+        (hardwareSupport.isReady &&
+          !hardwareSupport.webgl &&
+          !hardwareSupport.webgpu)) && <CompatibilityHUD />}
 
       <ErrorBoundary>
         {/* Wait for hardware detection before mounting any canvas: otherwise
@@ -433,7 +463,7 @@ const App = () => {
             overlay already covers the screen meanwhile, so this is free. */}
         {!hardwareSupport.isReady ? (
           <div className="absolute inset-0 z-0 bg-black" />
-        ) : params.features?.spacetimeVisualization ? (
+        ) : viewParams.features?.spacetimeVisualization ? (
           <SpacetimeCanvas
             mass={params.mass}
             spin={params.spin}
@@ -441,7 +471,10 @@ const App = () => {
           />
         ) : useWebGPU ? (
           <WebGPUCanvas
-            params={params}
+            onUnavailable={
+              hardwareSupport.webgl ? () => setUseWebGPU(false) : undefined
+            }
+            params={viewParams}
             mouse={mouse}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
@@ -454,7 +487,7 @@ const App = () => {
           />
         ) : (
           <WebGLCanvas
-            params={params}
+            params={viewParams}
             mouse={mouse}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
@@ -472,85 +505,102 @@ const App = () => {
         <PhysicsGuide />
 
         <AnimatePresence>
-          {showUI && !isInfoExpanded && !(isMobile && !isCompact) && (
+          {hudVisible && (
             <motion.div
               initial={{ opacity: 0, y: -20 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -20 }}
-              className="absolute top-0 left-0 w-full p-4 md:p-8 flex justify-between items-start z-50 pointer-events-none"
+              className="simulation-header"
             >
               {/* SLEEK IDENTITY HUD */}
-              <IdentityHUD
-                isCinematic={isCinematic}
-                cinematicMode={cinematicMode}
-              />
+              <IdentityHUD />
 
-              <Telemetry params={params} metrics={metrics} />
+              <Telemetry
+                params={params}
+                inclination={mouse.y * Math.PI}
+                zoom={cameraState.viewZoom}
+                metrics={metrics}
+              />
             </motion.div>
           )}
         </AnimatePresence>
 
-        <CinematicOverlay
-          isCinematic={isCinematic}
-          zoom={params.zoom}
-          cinematicMode={cinematicMode}
-          currentViewpointDef={currentViewpointDef}
-          tourIndex={tourIndex}
-          tourTotal={tourTotal}
-          spin={params.spin}
-          mass={params.mass}
-          tourPaused={tourPaused}
-          onPrevViewpoint={prevViewpoint}
-          onNextViewpoint={nextViewpoint}
-          onToggleTourPause={toggleTourPause}
-          onExitTour={stopCinematic}
-        />
+        {isCinematic && (
+          <CinematicOverlay
+            params={viewParams}
+            originalSpin={params.spin}
+            onSpinChange={setComparisonSpin}
+            zoom={cameraState.viewZoom ?? params.zoom}
+            phi={cameraState.phi}
+            seconds={cameraState.sceneSeconds ?? 0}
+            cinematicMode={cinematicMode}
+            tourIndex={tourIndex}
+            tourPaused={tourPaused}
+            reducedMotion={reducedMotion}
+            onSelectViewpoint={goToTourIndex}
+            onPrevViewpoint={prevViewpoint}
+            onNextViewpoint={nextViewpoint}
+            onToggleTourPause={toggleTourPause}
+            onExitTour={stopCinematic}
+            audioPlaying={audioPlaying}
+            onAudioToggle={onAudioToggle}
+          />
+        )}
 
-        {showQuantum && (
-          <div className="absolute top-24 right-4 z-40 flex flex-col gap-2 w-72 max-w-[40vw] pointer-events-auto">
-            <button
-              type="button"
-              onClick={() => setShowQuantum(false)}
-              className="self-end text-[8px] uppercase tracking-[0.2em] text-white/50 hover:text-white/90 font-mono"
-              aria-label="Close quantum effects panel"
-            >
-              close ×
-            </button>
+        {hudVisible && showQuantum && (
+          <div className="quantum-panel">
+            <div className="flex justify-between items-center pl-3 text-sm">
+              Quantum effects · {params.mass.toFixed(1)} M☉
+              <button
+                type="button"
+                onClick={() => setShowQuantum(false)}
+                className="w-11 h-11 grid place-items-center"
+                aria-label="Close quantum effects panel"
+              >
+                <X size={18} />
+              </button>
+            </div>
             <BekensteinHawkingReadout
-              massKg={QUANTUM_DEMO_MASS_KG}
+              massKg={quantumMassKg}
               spinStar={params.spin}
             />
             <HawkingSpectrumPanel
-              massKg={QUANTUM_DEMO_MASS_KG}
+              massKg={quantumMassKg}
               spinStar={params.spin}
             />
           </div>
         )}
 
-        {!showQuantum && (
+        {hudVisible && !showQuantum && (
           <button
             type="button"
             onClick={() => setShowQuantum(true)}
-            className="absolute top-24 right-4 z-30 px-3 py-1.5 bg-black/30 border border-white/10 rounded-sm text-[9px] font-mono uppercase tracking-[0.2em] text-white/60 hover:text-white/90 hover:border-white/30 transition-colors"
+            className="quantum-toggle"
             aria-label="Open quantum effects visualization panel (illustrative)"
           >
-            Quantum effects
+            <Atom size={16} /> <span>Quantum effects</span>
           </button>
         )}
 
         <ControlPanel
           params={params}
           onParamsChange={setParams}
-          showUI={showUI && !isInfoExpanded}
+          showUI={showUI && !isInfoExpanded && !isCinematic && !showQuantum}
           onToggleUI={setShowUI}
           isCompact={isCompact}
           onCompactChange={setIsCompact}
           onStartBenchmark={startBenchmark}
           onCancelBenchmark={cancelBenchmark}
           isBenchmarkRunning={isBenchmarkRunning}
-          onStartCinematic={startCinematic}
-          onStartViewpoint={startViewpoint}
-          onStartAllViewpointsTour={startAllViewpointsTour}
+          onStartCinematic={(mode) => {
+            preparePlayback();
+            startCinematic(mode);
+          }}
+          onStartViewpoint={(id) => {
+            preparePlayback();
+            startViewpoint(id);
+          }}
+          onStartAllViewpointsTour={playGuidedTour}
           onResetCamera={resetCamera}
           isCinematic={isCinematic}
           cinematicMode={cinematicMode}
@@ -564,34 +614,24 @@ const App = () => {
         />
 
         <SimulationInfo
-          isVisible={showUI && isCompact}
+          isVisible={showUI && isCompact && !isCinematic && !showQuantum}
           isExpanded={isInfoExpanded}
           onToggleExpanded={setIsInfoExpanded}
         />
 
-        {physicsReady && showUI && !isCinematic && isCompact && (
-          <motion.div
-            id="cinematic"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 1.5, ease: "easeOut" }}
-            className="fixed top-1/2 left-4 -translate-y-1/2 z-40 sm:left-8"
-          >
+        {physicsReady && hudVisible && !showQuantum && !isBenchmarkRunning && (
+          <div id="cinematic" className="tour-launch">
             <button
-              onClick={startAllViewpointsTour}
-              className="group relative flex items-center gap-2.5 px-3 py-2 sm:px-4 sm:py-2.5 rounded-full border border-white/20 bg-black/60 backdrop-blur-md hover:bg-white/10 hover:border-accent-cyan/40 transition-all active:scale-95 shadow-xl"
+              type="button"
+              onClick={playGuidedTour}
               aria-label="Start guided tour of black hole viewpoints"
             >
-              <div className="absolute inset-0 rounded-full bg-gradient-to-r from-accent-cyan/8 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-              <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-accent-cyan group-hover:text-accent-cyan transition-colors" />
-              <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-[0.15em] text-white/90 group-hover:text-white transition-colors">
-                Take A Tour
-              </span>
+              <Compass size={20} /> Guided tour
             </button>
-          </motion.div>
+          </div>
         )}
 
-        {!showUI && (
+        {!showUI && !isCinematic && (
           <div className="absolute bottom-8 right-8 z-30 animate-fade-in">
             <button
               onClick={() => setShowUI(true)}
@@ -642,10 +682,16 @@ const App = () => {
 
         {/* Debug Overlay */}
         <DebugOverlay
-          enabled={showDebug}
+          enabled={showDebug && !isCinematic}
           onToggle={setShowDebug}
           metrics={debugMetrics}
-          backend={useWebGPU ? "WebGPU" : "WebGL (CPU)"}
+          backend={
+            useWebGPU
+              ? "WebGPU"
+              : hardwareSupport.isSoftwareWebGL
+                ? "WebGL (CPU)"
+                : "WebGL"
+          }
         />
       </ErrorBoundary>
     </div>

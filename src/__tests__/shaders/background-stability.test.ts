@@ -4,7 +4,7 @@
  * The sky used to slide for two reasons: a nonzero default camera auto-spin,
  * and time terms inside the star/nebula sampling. These tests pin the
  * intended behavior: stars and gas are a pure function of view direction,
- * while the disk and twinkle keep animating from u_time.
+ * while the disk keeps animating from u_time.
  */
 
 import { describe, it, expect } from "vitest";
@@ -34,8 +34,7 @@ describe("stationary background", () => {
   });
 
   it("samples the sky plate without time offsets", () => {
-    // Only the twinkle term may read u_time; the plate lookup and the star
-    // hashes must be a pure function of direction.
+    // Plate lookup and star hashes are a pure function of direction.
     const plateStart = BACKGROUND_CHUNK.indexOf("vec3 sampleSkyPlate");
     const plateEnd = BACKGROUND_CHUNK.indexOf("// Smooth star color");
     expect(plateStart).toBeGreaterThan(-1);
@@ -43,12 +42,7 @@ describe("stationary background", () => {
     expect(BACKGROUND_CHUNK.slice(plateStart, plateEnd)).not.toMatch(/u_time/);
   });
 
-  it("keeps twinkle separate from star positions", () => {
-    // Twinkle is a brightness term (allowed to animate) applied after the
-    // cell/position hashes, never a coordinate offset.
-    expect(BACKGROUND_CHUNK).toMatch(
-      /twinkle\s*=\s*0\.955\s*\+\s*0\.045\s*\*\s*sin\(/,
-    );
-    expect(BACKGROUND_CHUNK).toContain("col * bright * shape * twinkle");
+  it("keeps star luminosity stable in vacuum", () => {
+    expect(BACKGROUND_CHUNK).not.toContain("u_time");
   });
 });

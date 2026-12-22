@@ -4,10 +4,12 @@ import { AlertCircle } from "lucide-react";
 
 import { WebGPURenderer } from "@/rendering/webgpu/renderer";
 import type { SimulationParams, MouseState } from "@/types/simulation";
+import { diskFlags } from "@/types/simulation";
 import type { CameraUniforms, PhysicsParams } from "@/types/webgpu";
 import { getMaxRaySteps } from "@/config/feature-flags";
 import { isMobileDevice } from "@/utils/device-detection";
 import { AdaptiveResolutionController } from "@/rendering/adaptive-resolution";
+import { horizonRadius } from "@/physics/kerr";
 import { liveCamera } from "@/engine/camera-live";
 
 type MetricsUpdate = import("@/performance/monitor").PerformanceMetrics;
@@ -22,6 +24,7 @@ interface WebGPUCanvasProps {
   onTouchStart?: (e: React.TouchEvent | TouchEvent) => void;
   onTouchMove?: (e: React.TouchEvent | TouchEvent) => void;
   onTouchEnd?: (e: React.TouchEvent | TouchEvent) => void;
+  onUnavailable?: () => void;
   onMetricsUpdate?: (metrics: MetricsUpdate) => void;
 }
 
@@ -29,11 +32,14 @@ export const WebGPUCanvas = ({
   params,
   mouse,
   onMetricsUpdate,
+  onUnavailable,
   ...handlers
 }: WebGPUCanvasProps) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<WebGPURenderer | null>(null);
+  const pendingRef = useRef<WebGPURenderer | null>(null);
   const requestRef = useRef<number>(0);
+  const timeRef = useRef(0);
   const onMetricsRef = useRef(onMetricsUpdate);
   // Live prop mirrors: the rAF loop is started once and closes over the
   // mount scope, so without mirrors it would render forever with stale
@@ -114,6 +120,9 @@ export const WebGPUCanvas = ({
 
     return () => {
       if (requestRef.current) cancelAnimationFrame(requestRef.current);
+      pendingRef.current = null;
+      rendererRef.current?.dispose();
+      rendererRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Only init once, subsequent updates via other effects
@@ -142,45 +151,42 @@ export const WebGPUCanvas = ({
     requestRef.current = requestAnimationFrame(loop);
   };
 
-  // Extracted init sequence (init → initPipelines → startLoop), reused by
-  // the mount effect above and the Retry button below. Calls verified
-  // against the WebGPURenderer API: init(canvas), initPipelines(format,
-  // steps), getFormat(), updateSettings(steps), render(camera, physics).
-  // NOTE: the renderer exposes no device-lost signal (no `device.lost` /
-  // `uncapturederror` wiring in src/rendering/webgpu/renderer.ts), so no
-  // device-loss handler is attached here and the renderer itself is
-  // intentionally left untouched.
   const initialize = async () => {
     const canvas = canvasRef.current;
-    if (!canvas || rendererRef.current) return;
+    if (!canvas || rendererRef.current || pendingRef.current) return;
 
     const renderer = new WebGPURenderer();
-    const success = await renderer.init(canvas);
-    if (success) {
-      // Initial settings
-      const quality = params.features?.rayTracingQuality || "high";
+    pendingRef.current = renderer;
+    const fail = (message: string) => {
+      if (pendingRef.current !== renderer && rendererRef.current !== renderer)
+        return;
+      pendingRef.current = null;
+      rendererRef.current = null;
+      if (requestRef.current) cancelAnimationFrame(requestRef.current);
+      renderer.dispose();
+      if (onUnavailable) onUnavailable();
+      else setError({ message });
+    };
+    renderer.onDeviceLost = fail;
+    try {
+      const quality = paramsRef.current.features?.rayTracingQuality ?? "high";
       const steps = getMaxRaySteps(quality, isMobileDevice());
-      await renderer.initPipelines(renderer.getFormat(), steps);
+      const success = await renderer.init(canvas, steps);
+      if (pendingRef.current !== renderer) {
+        renderer.dispose();
+        return;
+      }
+      if (!success) return fail("Could not initialize WebGPU.");
+      pendingRef.current = null;
       rendererRef.current = renderer;
       startLoop();
-    } else {
-      // eslint-disable-next-line no-console
-      console.error("Failed to init WebGPU renderer");
-      setError({
-        message:
-          "Could not initialize WebGPU. Your browser or GPU may not support it, or it may be disabled.",
-      });
+    } catch (error) {
+      fail(String(error));
     }
   };
 
   const handleRetry = () => {
     setError(null);
-    if (requestRef.current) cancelAnimationFrame(requestRef.current);
-    requestRef.current = 0;
-    // NOTE: WebGPURenderer exposes no cleanup/dispose method, so the
-    // previous renderer instance is dropped here without explicit GPU
-    // resource release.
-    rendererRef.current = null;
     initialize();
   };
 
@@ -285,44 +291,37 @@ export const WebGPUCanvas = ({
       const computeWidth = Math.max(8, Math.floor(width * resScale));
       const computeHeight = Math.max(8, Math.floor(height * resScale));
 
-      // Compute Camera Matrices (Simple Orbit)
-      const zoom = Math.max(2.1, liveParams.zoom); // Keep outside horizon (r=2)
-      // Map mouse [0,1] to angles. 0.5 is center.
-      // Assume mouse.x/y are normalized [0,1]
-      const theta = (liveMouse.x - 0.5) * Math.PI * 4.0; // Horizontal rotation
-      const phi = (liveMouse.y - 0.5) * Math.PI * 2.0; // Vertical rotation
-
-      // Clamp vertical to avoid gimbal lock or flipping (keep simple)
-      const clampedPhi = Math.max(
-        -Math.PI / 2 + 0.1,
-        Math.min(Math.PI / 2 - 0.1, phi),
+      // Match the WebGL camera in gravitational radii and polar angle.
+      const spin = Math.max(-0.9999, Math.min(0.9999, liveParams.spin));
+      const zoom = Math.max(
+        1.01 * horizonRadius(1, spin),
+        2 * (liveCamera.zoom ?? liveParams.zoom),
       );
-
-      // Position (Spherical to Cartesian)
-      // x = r sin(theta) cos(phi)
-      // y = r sin(phi)
-      // z = r cos(theta) cos(phi)
-      // Note: Y-up world. Zero-alloc: reuse scratch instead of
-      // vec3.fromValues()/mat4.create() per frame.
-      vec3.set(
-        _eye,
-        zoom * Math.sin(theta) * Math.cos(clampedPhi),
-        zoom * Math.sin(clampedPhi),
-        zoom * Math.cos(theta) * Math.cos(clampedPhi),
+      const yaw = (liveMouse.x - 0.5) * Math.PI * 2;
+      const polar = Math.max(
+        0.0001,
+        Math.min(Math.PI - 0.0001, liveMouse.y * Math.PI),
       );
-      const eye = _eye;
-      vec3.set(_target, 0, 0, 0);
-      const target = _target;
-      vec3.set(_up, 0, 1, 0);
-      const up = _up;
-
+      const roll = ((liveParams.roll ?? 0) * Math.PI) / 180;
+      const sy = Math.sin(yaw),
+        cy = Math.cos(yaw);
+      const st = Math.sin(polar),
+        ct = Math.cos(polar);
+      const sr = Math.sin(roll),
+        cr = Math.cos(roll);
+      const eye = vec3.set(_eye, zoom * st * sy, zoom * ct, zoom * st * cy);
+      const target = vec3.set(_target, 0, 0, 0);
+      const up = vec3.set(
+        _up,
+        sr * cy - cr * ct * sy,
+        cr * st,
+        -sr * sy - cr * ct * cy,
+      );
       const view = _view;
       mat4.lookAt(view, eye, target, up);
-
       const proj = _proj;
-      const FOV_DEG = 60;
-      const fov = (FOV_DEG * Math.PI) / 180;
-      mat4.perspective(proj, fov, width / height, 0.1, 1000.0);
+      const fov = 2 * Math.atan(height / (3 * Math.min(width, height)));
+      mat4.perspective(proj, fov, width / height, 0.1, 2000);
 
       const invView = _invView;
       mat4.invert(invView, view);
@@ -363,20 +362,18 @@ export const WebGPUCanvas = ({
         direction: _camDir,
       };
 
-      // Physics Param filtering
-      const physSpin = Math.max(-1.0, Math.min(1.0, liveParams.spin / 5.0));
-
+      if (!liveParams.paused) timeRef.current += 0.6 * ctrlDt;
       const physParams: PhysicsParams = {
         mass: liveParams.mass,
-        spin: physSpin,
+        spin,
         resolution: [computeWidth, computeHeight],
-        time: timestamp / 1000.0,
-        dt: 0.016,
+        time: timeRef.current,
+        dt: liveParams.paused ? 0 : ctrlDt,
         frameIndex: 0, // Updated inside renderer
-        _padding: 0,
+        diskFlags: diskFlags(liveParams),
       };
 
-      renderer.render(cameraUniforms, physParams);
+      renderer.render(cameraUniforms, physParams, liveParams);
 
       // Update history AFTER render (copy, zero allocation). Must not
       // mutate prevViewProj before render consumes it for TAA reprojection.
@@ -425,7 +422,9 @@ export const WebGPUCanvas = ({
       // rendererRef also makes startLoop skip rescheduling.
       if (requestRef.current) cancelAnimationFrame(requestRef.current);
       requestRef.current = 0;
+      rendererRef.current?.dispose();
       rendererRef.current = null;
+      onUnavailable?.();
       return;
     }
   };

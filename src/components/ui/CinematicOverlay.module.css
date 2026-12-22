@@ -1,0 +1,636 @@
+.stage {
+  --gold: #ffcc91;
+  --gutter: clamp(18px, 4vw, 80px);
+  --left: max(var(--gutter), env(safe-area-inset-left));
+  --right: max(var(--gutter), env(safe-area-inset-right));
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  font-family: var(--font-inter), sans-serif;
+  color: #fffaf5;
+  isolation: isolate;
+}
+.sky,
+.chrome {
+  position: absolute;
+  inset: 0;
+}
+.sky {
+  touch-action: pinch-zoom;
+}
+.chrome {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+  transition: opacity 0.25s;
+}
+.stage[data-hidden="true"] .chrome {
+  opacity: 0;
+  visibility: hidden;
+}
+.stage button {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: inherit;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  touch-action: manipulation;
+  transition:
+    background 0.18s,
+    color 0.18s,
+    border-color 0.18s;
+}
+.stage button svg:not(.diagram) {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.7;
+  flex-shrink: 0;
+}
+.stage button:hover:not(:disabled) {
+  background-color: #ffffff1c;
+}
+.stage button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.stage button:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+.header,
+.summary,
+.controls,
+.sheetHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.header {
+  padding: max(3.6dvh, env(safe-area-inset-top), 18px) var(--right) 7dvh
+    var(--left);
+  background: linear-gradient(#000e, transparent);
+}
+.brand,
+.actions,
+.transport,
+.instrument {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.brand svg,
+.diagram,
+.topic,
+.time small,
+.stage dd {
+  color: var(--gold);
+}
+.brand strong {
+  font-weight: 550;
+  font-size: 16px;
+  letter-spacing: -0.025em;
+}
+.stage small,
+.topic,
+.stage dt {
+  display: block;
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1.5;
+}
+.brand small {
+  color: #d4c8be;
+  margin-top: 3px;
+}
+.actions {
+  gap: 8px;
+}
+.actions button,
+.transport button,
+.sheetHeader button,
+.reveal {
+  background: #100e0dcc;
+  border: 1px solid #ffffff38;
+}
+.actions button:has(span) {
+  padding: 0 16px;
+}
+.actions button:last-child {
+  margin-left: 10px;
+}
+.reveal {
+  position: absolute;
+  top: max(18px, env(safe-area-inset-top));
+  right: var(--right);
+  opacity: 0.62;
+}
+.footer {
+  background: linear-gradient(transparent, #030202c7 38%, #030202f5 92%);
+  padding: clamp(52px, 10dvh, 135px) var(--right)
+    max(3.5dvh, 16px, env(safe-area-inset-bottom)) var(--left);
+}
+.summary {
+  align-items: flex-end;
+  margin-bottom: 12px;
+}
+.caption {
+  max-width: min(540px, 57vw);
+  animation: arrive 0.65s cubic-bezier(0.2, 0.7, 0.2, 1);
+  text-shadow: 0 1px 10px #000;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.topic {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+}
+.topic:before {
+  content: "";
+  height: 1px;
+  width: 28px;
+  background: currentColor;
+}
+.caption h2 {
+  font-size: clamp(32px, min(4.35vw, 6dvh), 68px);
+  line-height: 1.1;
+  margin: 10px 0 12px;
+  font-weight: 500;
+  letter-spacing: -0.048em;
+  text-wrap: balance;
+}
+.caption p,
+.notes p,
+.notes li {
+  color: #e7e2df;
+  font-size: clamp(14px, 1.12vw, 17px);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.instrument {
+  gap: 18px;
+}
+.diagram {
+  width: 78px;
+  height: 78px;
+}
+.instrument dl {
+  display: flex;
+  gap: clamp(15px, 2.3vw, 38px);
+}
+.stage dt,
+.next small {
+  color: #c2bcb6;
+}
+.stage dd,
+.time {
+  font-variant-numeric: tabular-nums;
+}
+.instrument dd {
+  font-size: 18px;
+  margin-top: 4px;
+  color: white;
+}
+.progress {
+  display: flex;
+  align-items: center;
+  margin: 0 -3px 5px;
+}
+.stage .progress button {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 3px;
+  border-radius: 2px;
+}
+.stage .progress button:hover:not(:disabled) {
+  background: none;
+}
+.progress span {
+  height: 3px;
+  background: #ffffff42;
+  border-radius: 2px;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  transition: height 0.2s;
+}
+.progress button[aria-current] span {
+  background: #ffcb9266;
+}
+.progress button:hover span {
+  height: 7px;
+}
+.progress i {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+  transform-origin: left;
+}
+.progress button[aria-current] i {
+  transition: transform 0.11s linear;
+}
+.controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+.time {
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+}
+.time b {
+  color: #aaa7a5;
+  font-weight: 400;
+}
+.time small,
+.next span {
+  margin-top: 3px;
+}
+.transport button svg:not(.diagram) {
+  width: 22px;
+  height: 22px;
+}
+.transport .play {
+  background: var(--gold);
+  color: #201308;
+  width: 52px;
+  height: 52px;
+  border: 0;
+}
+.transport .play:hover:not(:disabled) {
+  background: #ffe2bc;
+}
+.controls > button {
+  justify-self: end;
+}
+.stage .next {
+  display: block;
+  text-align: right;
+  border-radius: 6px;
+  padding: 0 6px;
+  margin-right: -6px;
+}
+.next span {
+  display: block;
+  font-weight: 450;
+}
+.drawer {
+  background: none;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  margin: 0 0 0 auto;
+  width: min(396px, 42vw);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+.drawer::backdrop {
+  background: #0003;
+}
+.sheet {
+  width: 100%;
+  height: 100%;
+  background: #100f0e;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 max(18px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) 18px;
+  border-left: 1px solid #ffffff24;
+  scrollbar-width: thin;
+}
+.sheetHeader {
+  position: sticky;
+  top: 0;
+  padding: max(18px, env(safe-area-inset-top)) 0 14px;
+  background: #100f0e;
+  z-index: 1;
+}
+.sheet h3 {
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+}
+.list {
+  display: grid;
+  gap: 5px;
+}
+.stage .list button {
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 10px;
+  justify-content: start;
+  gap: 12px;
+  text-align: left;
+}
+.list button[aria-current],
+.experiment button[aria-pressed="true"] {
+  background: #ffcc9112;
+  border-color: #ffcc9166;
+  color: var(--gold);
+}
+.list .diagram {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+}
+.list button > svg:last-child {
+  margin-left: auto;
+}
+.list small {
+  color: #bfb9b3;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+}
+.notes h4 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.notes h4 span {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.notes p,
+.notes li {
+  font-size: 13px;
+  color: #d2cfcc;
+  margin: 10px 0;
+}
+.notes dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #ffffff20;
+  padding: 9px 0;
+}
+.notes dl {
+  margin: 14px 0;
+}
+.notes li {
+  list-style: disc;
+  margin-left: 1.25em;
+}
+.experiment {
+  border-radius: 14px;
+  background: #ffffff09;
+  padding: 15px;
+  margin: 18px 0;
+}
+.experiment > div {
+  display: flex;
+  gap: 4px;
+  margin-top: 12px;
+}
+.experiment > div button {
+  flex: 1;
+  border: 1px solid #ffffff29;
+  font-size: 12px;
+}
+@media (max-width: 950px) {
+  .instrument .diagram {
+    display: none;
+  }
+  .instrument dl {
+    gap: 14px;
+  }
+  .instrument dd {
+    font-size: 15px;
+  }
+  .stage .eye {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  .actions button:has(span) {
+    padding: 0;
+  }
+  .actions span {
+    display: none;
+  }
+  .actions,
+  .transport {
+    gap: 6px;
+  }
+  .actions button:last-child {
+    margin: 0;
+  }
+  .stage .brand {
+    gap: 6px;
+  }
+  .brand svg {
+    width: 29px;
+  }
+  .brand strong {
+    font-size: 14px;
+  }
+  .brand small {
+    font-size: 9px;
+    letter-spacing: 0.08em;
+  }
+  .summary {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    margin-bottom: 2px;
+  }
+  .caption {
+    max-width: 100%;
+  }
+  .caption h2 {
+    font-size: clamp(26px, 7vw, 38px);
+    margin: 7px 0 8px;
+  }
+  .caption p {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .instrument dl {
+    gap: 16px;
+  }
+  .instrument dl > div {
+    display: flex;
+    gap: 5px;
+    align-items: baseline;
+  }
+  .instrument dd {
+    font-size: 12px;
+    margin: 0;
+  }
+  .instrument dt {
+    font-size: 9px;
+    letter-spacing: 0.06em;
+  }
+  .controls {
+    gap: 5px;
+  }
+  .stage .next {
+    max-width: 100%;
+    padding: 0;
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  .time {
+    font-size: 12px;
+  }
+  .time b {
+    display: none;
+  }
+  .stage .next small,
+  .time small {
+    font-size: 9px;
+    letter-spacing: 0.05em;
+  }
+  .transport .play {
+    width: 46px;
+    height: 46px;
+  }
+  .progress {
+    margin-bottom: 0;
+  }
+  .stage .progress button {
+    min-height: 36px;
+    padding: 0 2px;
+  }
+  .drawer {
+    margin: auto 0 0;
+    width: 100%;
+    height: 55dvh;
+  }
+  .drawer[aria-label="Physics"] {
+    height: 37dvh;
+  }
+  .drawer[aria-label="Physics"] .sheetHeader {
+    padding: 3px 0;
+  }
+  .drawer[aria-label="Physics"] h3 {
+    font-size: 18px;
+  }
+  .experiment {
+    margin: 0 0 12px;
+    padding: 10px;
+  }
+  .sheet {
+    border-radius: 18px 18px 0 0;
+    border: 1px solid #ffffff29;
+  }
+  .sheetHeader {
+    padding: 10px 0;
+  }
+}
+@media (max-width: 385px) {
+  .stage {
+    --gutter: 12px;
+  }
+  .brand svg,
+  .instrument dl > div:nth-child(2) {
+    display: none;
+  }
+  .header,
+  .actions {
+    gap: 3px;
+  }
+  .brand strong {
+    font-size: 13px;
+  }
+  .brand small {
+    font-size: 8px;
+  }
+  .transport {
+    gap: 3px;
+  }
+}
+@media (max-height: 660px) {
+  .footer {
+    padding-top: 52px;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .header {
+    padding-top: max(10px, env(safe-area-inset-top));
+  }
+  .caption h2 {
+    font-size: 28px;
+    margin: 5px 0;
+  }
+  .caption p {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .topic {
+    font-size: 10px;
+  }
+  .summary {
+    margin-bottom: 0;
+    gap: 8px;
+  }
+  .instrument .diagram {
+    display: none;
+  }
+  .progress {
+    margin-bottom: 0;
+  }
+}
+@media (max-height: 540px) {
+  .caption p,
+  .instrument,
+  .topic {
+    display: none;
+  }
+  .footer {
+    padding-top: 28px;
+  }
+  .caption h2 {
+    font-size: 23px;
+    margin: 0;
+  }
+  .transport .play {
+    width: 44px;
+    height: 44px;
+  }
+  .stage .progress button {
+    min-height: 26px;
+  }
+  .drawer,
+  .drawer[aria-label="Physics"] {
+    width: min(350px, max(284px, 44%));
+    height: 100dvh;
+    margin: 0 0 0 auto;
+  }
+  .sheet {
+    border-radius: 0;
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-left: 12px;
+  }
+  .sheetHeader {
+    padding: 6px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .caption {
+    animation: none;
+  }
+}

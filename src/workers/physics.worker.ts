@@ -1,6 +1,6 @@
 /**
  * Black Hole Physics Worker
- * Decoupled Physics Heartbeat (120Hz)
+ * Active at 75 Hz, idle at 1 Hz
  */
 
 interface WorkerInitialData {
@@ -27,6 +27,19 @@ const IDLE_THRESHOLD_MS = 3000;
 let isIdle = false;
 let idleStartTime = 0;
 let tabHidden = false; // set by VISIBILITY messages from the main thread
+
+// A normalized temperature profile depends only on the signed spin.
+// Transfer a fresh snapshot on changes, never on the per-frame heartbeat.
+let profileSpin: number | undefined;
+function sendDiskProfile(spin: number) {
+  if (!engine || spin === profileSpin) return;
+  const profile = engine.generate_disk_lut();
+  self.postMessage(
+    { type: "DISK_PROFILE", spin, profile },
+    { transfer: [profile.buffer] },
+  );
+  profileSpin = spin;
+}
 
 self.onmessage = async (e: MessageEvent) => {
   const { type, data } = e.data;
@@ -67,6 +80,7 @@ self.onmessage = async (e: MessageEvent) => {
       init_hooks();
 
       engine = new PhysicsEngine(mass, spin);
+      sendDiskProfile(spin);
 
       // Store reference to memory for calculation copies
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -88,11 +102,16 @@ self.onmessage = async (e: MessageEvent) => {
   }
 
   if (type === "UPDATE_PARAMS" && engine) {
+    isIdle = false;
+    idleStartTime = performance.now();
     engine.update_params(data.mass, data.spin);
+    sendDiskProfile(data.spin);
   }
 
   if (type === "SET_CAMERA_STATE" && engine) {
     const { pos, lookAt } = data;
+    isIdle = false;
+    idleStartTime = performance.now();
     engine.set_camera_state(pos.x, pos.y, pos.z, lookAt.x, lookAt.y, lookAt.z);
   }
 
@@ -121,15 +140,6 @@ function calculate() {
     const dt = (currentTime - lastTickTime) / 1000;
     lastTickTime = currentTime;
 
-    // 1. REBIND PERSISTENT VIEWS (Phase 2.1: Memory Guard)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const memory = (self as any).wasmMemory as WebAssembly.Memory;
-    const currentBuffer = memory.buffer;
-    if (!wasmF32 || currentBuffer.byteLength !== lastBufferLength) {
-      wasmF32 = new Float32Array(currentBuffer);
-      lastBufferLength = currentBuffer.byteLength;
-    }
-
     // 2. READ INPUTS FROM SHARED BUFFER
     const mouse_dx = sabControlView[1] ?? 0;
     const mouse_dy = sabControlView[2] ?? 0;
@@ -151,6 +161,15 @@ function calculate() {
     // The "Anti-Spiral" logic: Clamp DT to prevent integration explosions
     const clampedDt = Math.min(dt, 0.033);
     engine.tick_sab(clampedDt);
+
+    // A tick may grow WASM memory and detach the previous view.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const memory = (self as any).wasmMemory as WebAssembly.Memory;
+    const currentBuffer = memory.buffer;
+    if (!wasmF32 || currentBuffer.byteLength !== lastBufferLength) {
+      wasmF32 = new Float32Array(currentBuffer);
+      lastBufferLength = currentBuffer.byteLength;
+    }
 
     // 5. SYNC TO SHARED BUFFER (Anti-Tearing)
     // Primary Sequence increment (Signals "Write Started")

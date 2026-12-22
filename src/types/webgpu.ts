@@ -35,13 +35,13 @@ export interface PhysicsParams {
   time: number; // f32 (4)
   dt: number; // f32 (4)
   frameIndex: number; // u32 (4)
-  _padding: number; // 4 bytes padding to reach 32
+  diskFlags: number; // u32 at byte 28
 }
 
 // Byte size: 4 + 4 + 8 + 4 + 4 + 4 + 4 = 32 bytes
 export const PHYSICS_PARAM_SIZE = 32;
 
-// Disk parameters for golden-orange grading (4 floats, 16 bytes, padded to 32)
+// Eight f32 controls preceding the disk temperature profile at binding 2.
 export const DISK_PARAM_SIZE = 32;
 
 // Extended physics parameters with disk controls for reference-shot composition
@@ -141,6 +141,7 @@ export function writePhysicsParams(
     buffer.length,
   );
   intView[offset + 6] = params.frameIndex;
+  intView[offset + 7] = params.diskFlags;
 }
 
 /**

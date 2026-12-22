@@ -93,7 +93,7 @@ export const SIMULATION_CONFIG = {
   // Strictly bounded to [-1, 1] for Kerr metric stability.
   // Values outside this range represent a naked singularity.
   spin: {
-    default: 0.5,
+    default: 0.8,
     min: -0.99, // Avoid exactly -1/1 to prevent numerical singularity at horizon
     max: 0.99,
     step: 0.01,
@@ -139,11 +139,11 @@ export const SIMULATION_CONFIG = {
     label: "Cam Auto-Pan",
   },
   diskSize: {
-    default: 50.0, // Replaces 25.0 Rs (renders at 50.0M)
+    default: 35.0,
     min: 4.0, // Just outside Event Horizon
     max: 100.0, // Extended observable disk
     step: 0.5,
-    unit: "Rs",
+    unit: "M",
     decimals: 1,
     label: "Accretion Max Radius",
   },
@@ -179,7 +179,7 @@ export const SIMULATION_CONFIG = {
 
   // Relativistic Effects
   lensing: {
-    default: 0.7, // Standard GR
+    default: 1.0, // Physical lens mass
     min: 0.0,
     max: 2.0, // Exaggerated for education
     step: 0.1,

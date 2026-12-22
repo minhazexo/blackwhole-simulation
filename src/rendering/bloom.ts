@@ -16,7 +16,11 @@ import {
   blurShader,
   combineShader,
 } from "@/shaders/postprocess/bloom.glsl";
-import { createShader, createProgram, getSharedQuadBuffer } from "@/utils/webgl-utils";
+import {
+  createShader,
+  createProgram,
+  getSharedQuadBuffer,
+} from "@/utils/webgl-utils";
 
 /**
  * Bloom configuration
@@ -71,7 +75,7 @@ export class BloomManager {
   // Vertex buffer for full-screen quad
   private quadBuffer: WebGLBuffer | null = null;
 
-  // Canvas dimensions
+  // Offscreen dimensions, which may exceed the canvas for supersampling.
   private width: number = 0;
   private height: number = 0;
   // Cached half-resolution dimensions (recalculated on resize)
@@ -90,6 +94,7 @@ export class BloomManager {
     bp_threshold: WebGLUniformLocation | null;
     bp_position: number;
     // blur program
+    blur_textureScale: WebGLUniformLocation | null;
     blur_texture: WebGLUniformLocation | null;
     blur_resolution: WebGLUniformLocation | null;
     blur_direction: WebGLUniformLocation | null;
@@ -107,6 +112,7 @@ export class BloomManager {
     bp_texture: null,
     bp_threshold: null,
     bp_position: -1,
+    blur_textureScale: null,
     blur_texture: null,
     blur_resolution: null,
     blur_direction: null,
@@ -152,10 +158,7 @@ export class BloomManager {
         brightPassShader,
       );
       this.blurProgram = this.buildProgram(bloomVertexShader, blurShader);
-      this.combineProgram = this.buildProgram(
-        bloomVertexShader,
-        combineShader,
-      );
+      this.combineProgram = this.buildProgram(bloomVertexShader, combineShader);
 
       if (
         !this.brightPassProgram ||
@@ -264,12 +267,8 @@ export class BloomManager {
 
     // If EXT_color_buffer_float is unavailable (Safari ≤16, some mobile),
     // downgrade from RGBA16F to RGBA8 to avoid FRAMEBUFFER_INCOMPLETE_ATTACHMENT.
-    const internalFormat = this.hasFloatFramebuffer
-      ? gl.RGBA16F
-      : gl.RGBA8;
-    const type = this.hasFloatFramebuffer
-      ? gl.HALF_FLOAT
-      : gl.UNSIGNED_BYTE;
+    const internalFormat = this.hasFloatFramebuffer ? gl.RGBA16F : gl.RGBA8;
+    const type = this.hasFloatFramebuffer ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
 
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(
@@ -371,6 +370,10 @@ export class BloomManager {
     }
 
     if (this.blurProgram) {
+      this.locs.blur_textureScale = gl.getUniformLocation(
+        this.blurProgram,
+        "u_textureScale",
+      );
       this.locs.blur_texture = gl.getUniformLocation(
         this.blurProgram,
         "u_texture",
@@ -541,7 +544,13 @@ export class BloomManager {
     const blurH = Math.max(1, Math.floor(this.quarterHeight * renderScale));
     gl.viewport(0, 0, blurW, blurH);
 
-    gl.uniform2f(this.locs.blur_resolution, blurW, blurH);
+    // The blur inputs occupy the same subregion as the HDR scene.
+    gl.uniform2f(this.locs.blur_textureScale, renderScale, renderScale);
+    gl.uniform2f(
+      this.locs.blur_resolution,
+      this.quarterWidth,
+      this.quarterHeight,
+    );
 
     let currentSourceTexture = this.brightTexture;
 
@@ -630,7 +639,7 @@ export class BloomManager {
     if (!this.combineProgram) return;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.width, this.height);
+    gl.viewport(0, 0, this._viewport[2], this._viewport[3]);
     gl.useProgram(this.combineProgram);
 
     // Phase 2: Use cached locations
@@ -684,12 +693,17 @@ export class BloomManager {
   /**
    * Resize framebuffers
    */
-  resize(width: number, height: number): void {
-    if (this.width === width && this.height === height) {
-      return;
-    }
-
+  resize(
+    width: number,
+    height: number,
+    outputWidth = width,
+    outputHeight = height,
+  ): void {
+    const unchanged = this.width === width && this.height === height;
     this.applyDimensions(width, height);
+    this._viewport[2] = outputWidth;
+    this._viewport[3] = outputHeight;
+    if (unchanged) return;
 
     // Recreate framebuffers with new size
     this.cleanupFramebuffers();

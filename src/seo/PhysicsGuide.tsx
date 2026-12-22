@@ -14,23 +14,17 @@ export function PhysicsGuide() {
         Engine
       </h1>
       <p>
-        Welcome to the Internet&apos;s most scientifically accurate{" "}
-        <strong>black hole simulation</strong>. Whether you are looking for a{" "}
-        <strong>black hole</strong> visualizer or a deep dive into General
-        Relativity, this tool provides a real-time{" "}
-        <strong>simulation of a black hole</strong>
-        using the <strong>Kerr metric</strong> to model rotating stellar-mass
-        and <strong>supermassive black holes</strong>.
+        The opening view shows the dark shadow of a rotating black hole. A band
+        of hot gas crosses the foreground. Light from the far side bends around
+        the hole and forms arcs above and below the shadow. The approaching side
+        looks brighter because the gas moves toward the observer.
       </p>
 
       <h2>What is a Black Hole?</h2>
       <p>
-        A <strong>black hole</strong> is a region of spacetime where gravity is
-        so intense that nothing, including light, has enough energy to escape.
-        This boundary is known as the <strong>Event Horizon</strong>. Beyond the
-        horizon, the curvature of spacetime becomes infinite at the{" "}
-        <strong>Singularity</strong>. Our <strong>black hole simulation</strong>{" "}
-        allows you to visualize these invisible giants of the cosmos.
+        Inside the event horizon, even light cannot escape to a distant
+        observer. The shadow in a backlit image appears larger than the horizon
+        because gravity also captures light passing nearby.
       </p>
 
       <h2>History of Black Hole Observation and Theory</h2>
@@ -48,41 +42,35 @@ export function PhysicsGuide() {
         mathematically implements.
       </p>
 
-      <h2>Mathematical Derivation of the Kerr Metric</h2>
+      <h2>The Kerr Metric</h2>
       <p>
-        In this <strong>simulation of black hole</strong>, the metric tensor is
-        integrated in Boyer-Lindquist coordinates:
+        In units where G and c equal one, the Kerr line element in
+        Boyer–Lindquist coordinates is{" "}
         <i>
           ds² = -(1 - 2Mr/Σ)dt² - (4Mar sin²θ/Σ)dtdφ + (Σ/Δ)dr² + Σdθ² + (r² +
           a² + 2Ma²r sin²θ/Σ)sin²θdφ²
         </i>
-        . Here, M represents the mass, a is the spin parameter, Σ = r² +
-        a²cos²θ, and Δ = r² - 2Mr + a². By solving these equations at 60 frames
-        per second, we create a physically real{" "}
-        <strong>black hole simulation</strong>.
+        . Here M represents the mass, a is angular momentum per unit mass, Σ =
+        r² + a²cos²θ, and Δ = r² − 2Mr + a². The spin slider adjusts the
+        dimensionless ratio a/M.
       </p>
 
       <h2 id="features">Scientific Visualizations and Features</h2>
       <ul>
         <li>
-          <strong>Event Horizon Shadow Rendering</strong>: Accurate boundary for
-          rotating Kerr black holes.
+          Under Settings, open Physics and enable Orbiting hot spot. This adds a
+          bright patch of gas outside the innermost stable circular orbit.
         </li>
         <li>
-          <strong>Photon Ring &amp; Multi-image Lensing</strong>: Visualizing
-          light that orbits the <strong>black hole</strong>.
+          Pause and switch Light travel time off and on. Light can reach the
+          camera along several paths. Longer paths show the hot spot at an
+          earlier point in its orbit. With delays off, all paths show the same
+          moment.
         </li>
         <li>
-          <strong>Accretion Disk Radiative Transfer</strong>: Modeling the
-          plasma flow of the <strong>black hole accretion disk</strong>.
-        </li>
-        <li>
-          <strong>Relativistic Doppler Beaming</strong>: Capturing the light
-          effect as plasma orbits the <strong>black hole</strong>.
-        </li>
-        <li>
-          <strong>Gravitational Redshift</strong>: Shifting the light spectrum
-          near the <strong>black hole</strong> horizon.
+          At the initial camera angle, the hot spot appears near the left edge
+          of the shadow with delays on. Turning delays off at the starting time
+          brightens the arcs above and below the shadow.
         </li>
       </ul>
 
@@ -113,14 +101,14 @@ export function PhysicsGuide() {
         </p>
       </article>
 
-      <h2>Comparison: Schwarzschild vs. Kerr Black Holes</h2>
+      <h2>Schwarzschild and Kerr Black Holes</h2>
       <table>
         <caption>Physical Differences in Black Hole Models</caption>
         <thead>
           <tr>
             <th>Property</th>
             <th>Schwarzschild (a=0)</th>
-            <th>Kerr (a&gt;0)</th>
+            <th>Kerr (a ≠ 0)</th>
           </tr>
         </thead>
         <tbody>
@@ -131,13 +119,13 @@ export function PhysicsGuide() {
           </tr>
           <tr>
             <td>Event Horizon</td>
-            <td>Spherical Surface</td>
-            <td>Oblate Spheroid Surface</td>
+            <td>Radius 2M</td>
+            <td>Outer radius M + √(M² − a²)</td>
           </tr>
           <tr>
             <td>Ergosphere</td>
-            <td>None (Identical to Horizon)</td>
-            <td>Ellipsoidal Region outside Horizon</td>
+            <td>None</td>
+            <td>Between the horizon and the outer static limit</td>
           </tr>
           <tr>
             <td>Photon Sphere</td>
@@ -149,57 +137,22 @@ export function PhysicsGuide() {
 
       <h2>Real-World Black Hole Case Studies</h2>
       <article>
-        <h3>Case Study 1: M87* (Messier 87)</h3>
+        <h3>M87* (Messier 87)</h3>
         <p>
-          In 2019, the Event Horizon Telescope (EHT) captured the first-ever
-          image of a <strong>black hole</strong> shadow in the galaxy M87. Our{" "}
-          <strong>black hole simulation</strong> provides a comparative tool to
-          visualize the same relativistic effects—specifically the brightness
-          asymmetry caused by Doppler beaming. By adjusting the spin parameter
-          &apos;a&apos; in our <strong>simulator</strong>, users can replicate
-          the appearance of M87* and observe how the photon ring is shaped by
-          the black hole&apos;s rotation.
+          In 2019 the Event Horizon Telescope collaboration published an image
+          of M87* made with radio telescopes. The bright ring provides a useful
+          comparison for the effect of gravitational lensing. This simulation
+          uses illustrative thermal colors and a thin disk. Reproducing the
+          radio data requires a model of the magnetized plasma and the telescope
+          response.
         </p>
-
-        <h3>Case Study 2: Sagittarius A* (Sgr A*)</h3>
+        <h3>Sagittarius A*</h3>
         <p>
-          Sagittarius A* is the <strong>supermassive black hole</strong> at the
-          center of our Milky Way. Unlike M87*, Sgr A* has a much smaller mass
-          and higher variability. This <strong>simulation of black hole</strong>
-          allows researchers and enthusiasts to model the orbital period of the
-          ISCO for Sgr A*, visualizing the &quot;flickering&quot; of the
-          accretion disk as matter completes orbits in just a few minutes in
-          real-time.
+          The black hole at the center of the Milky Way has less mass than M87*.
+          At equal spin and orbital radius measured in gravitational radii, the
+          orbital period scales in proportion to mass. The animation uses a
+          slowed clock so you can follow the moving gas.
         </p>
-      </article>
-
-      <h2>Comparative Analysis: Interstellar vs. NASA vs. Our Simulation</h2>
-      <article>
-        <p>
-          When evaluating a <strong>black hole simulation</strong>, quality is
-          often measured against high-profile benchmarks:
-        </p>
-        <ul>
-          <li>
-            <strong>Interstellar (Gargantua)</strong>: While visually stunning,
-            the <strong>black hole</strong> in Interstellar omitted the Doppler
-            shift for aesthetic reasons. Our{" "}
-            <strong>black hole simulator</strong> includes full relativistic
-            beaming.
-          </li>
-          <li>
-            <strong>NASA&apos;s 2019 Visualization</strong>: Our engine matches
-            the physical accuracy of the NASA Goddard models, specifically the
-            asymmetric brightness of the <strong>accretion disk</strong>.
-          </li>
-          <li>
-            <strong>SpaceEngine &amp; Universe Sandbox</strong>: Unlike these
-            broad games, our tool is a dedicated{" "}
-            <strong>simulation of black hole</strong> phenomena, focusing
-            exclusively on the <strong>Kerr Metric</strong> at high numerical
-            precision.
-          </li>
-        </ul>
       </article>
 
       <h2>How to Cite this Black Hole Simulation</h2>
@@ -235,8 +188,8 @@ export function PhysicsGuide() {
           </tr>
           <tr>
             <td>Kerr Spin Parameter</td>
-            <td>a = J/Mc</td>
-            <td>0.0 &lt; a &lt; 0.998</td>
+            <td>a* = cJ/(GM²)</td>
+            <td>−0.99 ≤ a* ≤ 0.99</td>
           </tr>
           <tr>
             <td>Boyer-Lindquist Δ</td>
@@ -324,27 +277,13 @@ export function PhysicsGuide() {
 
       <h2>Computational Physics Reference</h2>
       <p>
-        This <strong>black hole simulation</strong> uses a dual-engine
-        architecture to maintain 60FPS:
+        The Rust physics kernel supplies a radial temperature profile. The
+        renderer follows light paths backward from the camera. Each disk
+        crossing contributes light according to the local temperature, the
+        frequency shift, the emission angle and the opacity of gas along the
+        path. The gas texture approximates turbulence. The simulation does not
+        evolve the fluid or magnetic field.
       </p>
-      <ul>
-        <li>
-          <strong>Physics Kernel (Rust/WASM)</strong>: We solve the null
-          geodesic equations
-          <i>d²xμ/dλ² + Γμβν dxβ/dλ dxν/dλ = 0</i> using a high-order{" "}
-          <strong>Yoshida Symplectic Integrator</strong>. This ensures
-          Hamiltonian energy conservation, preventing &quot;energy drift&quot;
-          during long integrations near the <strong>Event Horizon</strong>.
-        </li>
-        <li>
-          <strong>Render Engine (WebGPU/WebGL)</strong>: Light transport is
-          treated as a volumetric radiative transfer problem using the{" "}
-          <strong>Radiative Transfer Equation (RTE)</strong>. Each pixel
-          integrates the emission and absorption coefficients of the plasma
-          disk, producing a physically grounded{" "}
-          <strong>black hole shadow</strong>.
-        </li>
-      </ul>
 
       <h2 id="references">Scientific References and Bibliographic Study</h2>
       <p>
@@ -374,13 +313,9 @@ export function PhysicsGuide() {
       <article>
         <h3>Gravitational Time Dilation</h3>
         <p>
-          One of the most profound effects of a <strong>black hole</strong> is
-          time dilation. As an object approaches the{" "}
-          <strong>event horizon</strong>, time appears to slow down for that
-          object as observed by a distant observer. This is a key feature of our{" "}
-          <strong>black hole simulation</strong>, where we calculate the
-          redshift factor <i>z</i> to accurately dim and shift the light of an
-          in-falling source.
+          A distant observer receives light from a stationary source deep in a
+          gravitational field at a lower frequency. For the orbiting gas, motion
+          also changes the observed frequency.
         </p>
 
         <h3>The No-Hair Theorem</h3>
@@ -395,37 +330,20 @@ export function PhysicsGuide() {
 
         <h3>Spaghettification (Tidal Forces)</h3>
         <p>
-          As matter enters a <strong>black hole</strong>, the difference in
-          gravitational pull between its top and bottom becomes extreme. These{" "}
-          <strong>tidal forces</strong> stretch the object into a thin
-          &quot;noodle&quot; of plasma, a process we visualize in our{" "}
-          <strong>accretion disk simulation</strong>
-          through shear-based texture distortion.
+          Differences in gravity across an object can stretch it along one
+          direction and compress it across another. The streaks in the simulated
+          disk depict adjacent regions orbiting at different speeds.
         </p>
       </article>
 
-      <h2>Computational Research Notes: Integrator Methodology</h2>
-      <div className="research-notes">
-        <h3>Symplectic vs. Non-Symplectic Integration</h3>
-        <p>
-          Most animations use simple Euler integration, which leads to numerical
-          energy gain. Our
-          <strong>black hole simulation</strong> uses a{" "}
-          <strong>6th-Order Yoshida Symplectic Integrator</strong>. This class
-          of integrators preserves the phase-space volume, maintaining the
-          Hamiltonian of the system over millions of integration steps—critical
-          for resolving the recursive light paths of the
-          <strong>photon ring</strong>.
-        </p>
-        <h3>GPU Ray-Tracing Optimization</h3>
-        <p>
-          To rank as the best <strong>black hole simulator</strong>, we leverage{" "}
-          <strong>WebGPU compute shaders</strong>. By utilizing subgroup
-          operations and shared memory, we parallelize the tracing of over 2
-          million individual light geodesics per frame at 120Hz, providing a
-          professional-grade research environment in a standard web browser.
-        </p>
-      </div>
+      <h2>Numerical accuracy</h2>
+      <p>
+        The renderer advances each light ray with a fourth-order
+        Runge–Kutta–Nyström method. It estimates the travel time and angular
+        deflection over each step. Very narrow images near the shadow can
+        disappear when the ray runs out of steps or the image falls below the
+        size of a pixel.
+      </p>
 
       <h2>Educational Resource: Black Hole Discovery Timeline</h2>
       <ul>

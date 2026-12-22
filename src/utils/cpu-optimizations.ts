@@ -147,7 +147,6 @@ export class UniformBatcher {
 
   // Pre-allocated scratch buffers: live once in heap, never re-allocated per frame.
   // Eliminates ~480 small Array allocations/sec from vector uniforms.
-  private readonly _scratch2 = new Float32Array(2);
   private readonly _scratch3 = new Float32Array(3);
   private readonly _scratch4 = new Float32Array(4);
 
@@ -215,6 +214,7 @@ export class UniformBatcher {
       if (
         name === "u_quality" ||
         name === "u_maxRaySteps" ||
+        name === "u_diskFlags" ||
         name === "u_cameraMoving" ||
         // All sampler uniforms MUST use uniform1i, not uniform1f.
         // Using a pattern match instead of a hardcoded whitelist so new
@@ -246,7 +246,10 @@ export class UniformBatcher {
           }
         }
         if (!changed) return; // No change, skip upload
-        this.valueCache.set(name, value);
+        // The renderer mutates a persistent shadow-curve buffer. Snapshot
+        // its values so the next change is visible to the dirty check.
+        if (prev && prev.length === value.length) prev.set(value);
+        else this.valueCache.set(name, value.slice());
       }
 
       if (value.length === 2) this.gl.uniform2fv(loc, value);
@@ -287,14 +290,15 @@ export class UniformBatcher {
     const loc = this.locations.get(name);
     if (!loc) return;
 
-    // Dirty check using scratch buffer values (no allocation)
-    const cached = this.valueCache.get(name) as Float32Array | undefined;
+    // Per-location snapshots keep camera, jitter and resolution independent.
+    let cached = this.valueCache.get(name) as Float32Array | undefined;
     if (cached && cached[0] === x && cached[1] === y) return;
-
-    this._scratch2[0] = x;
-    this._scratch2[1] = y;
-    // Store a reference to the scratch buffer (value is read on dirty-check above)
-    this.valueCache.set(name, this._scratch2);
+    if (!cached) {
+      cached = new Float32Array(2);
+      this.valueCache.set(name, cached);
+    }
+    cached[0] = x;
+    cached[1] = y;
     this.gl.uniform2f(loc, x, y);
   }
 

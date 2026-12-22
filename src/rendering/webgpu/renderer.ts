@@ -1,9 +1,12 @@
+import { physicsBridge } from "@/engine/physics-bridge";
+import { REFERENCE_SHOT } from "@/config/reference-shot.config";
+import type { SimulationParams } from "@/types/simulation";
 import {
   CameraUniforms,
   PhysicsParams,
   CAMERA_UNIFORM_SIZE,
   PHYSICS_PARAM_SIZE,
-  RAY_PAYLOAD_SIZE,
+  DISK_PARAM_SIZE,
   writePhysicsParams,
   writeCameraUniforms,
 } from "@/types/webgpu";
@@ -41,37 +44,17 @@ fn vs_main(@builtin(vertex_index) VertexIndex : u32) -> VertexOutput {
 
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
-  // Simple validations/tone mapping can go here
-  let color = textureSample(myTexture, mySampler, uv);
-  // Basic Reinhard Tone Mapping
-  let mapped = color.rgb / (color.rgb + vec3<f32>(1.0));
-  return vec4<f32>(mapped, color.a);
+  let c = max(textureSample(myTexture, mySampler, uv).rgb, vec3<f32>(0.0));
+  let mapped = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+  return vec4<f32>(pow(mapped, vec3<f32>(1.0/2.2)), 1.0);
 }
 `;
-
-// Returns the highest-fidelity color format the adapter actually renders to.
-// rgba16float is the production target (HDR, no banding); rgba8unorm is the
-// LDR fallback for adapters lacking float-renderable textures (some Iris Xe
-// driver versions, certain mobile GPUs). Probe the adapter feature set
-// rather than assume support.
-function selectColorFormat(adapter: GPUAdapter): GPUTextureFormat {
-  // float32-filterable implies rgba16float renderable on every adapter that
-  // exposes it. Adapters without it can still render to rgba16float in
-  // practice, but the safe assumption is to downgrade.
-  if (adapter.features.has("float32-filterable")) {
-    return "rgba16float";
-  }
-  // eslint-disable-next-line no-console
-  console.warn(
-    "[renderer] float32-filterable unavailable; falling back to rgba8unorm",
-  );
-  return "rgba8unorm";
-}
 
 export class WebGPURenderer {
   private device: GPUDevice | null = null;
   private context: GPUCanvasContext | null = null;
-  private hdrFormat: GPUTextureFormat = "rgba16float";
+  // Both storage shaders declare this core WebGPU format.
+  private readonly hdrFormat: GPUTextureFormat = "rgba16float";
 
   // Compute Pipeline
   private computePipeline: GPUComputePipeline | null = null;
@@ -88,7 +71,9 @@ export class WebGPURenderer {
   // Resources
   private cameraBuffer: GPUBuffer | null = null;
   private physicsBuffer: GPUBuffer | null = null;
-  private rayBuffer: GPUBuffer | null = null;
+  private diskBuffer: GPUBuffer | null = null;
+  private diskData = new Float32Array(DISK_PARAM_SIZE / 4);
+  private uploadedProfile: Float32Array | null | undefined;
   private computeTexture: GPUTexture | null = null;
   private historyTextures: GPUTexture[] = [];
   private currentHistoryIndex = 0;
@@ -98,9 +83,15 @@ export class WebGPURenderer {
   private width: number = 0;
   private height: number = 0;
 
-  constructor() {}
+  public onDeviceLost?: (message: string) => void;
 
-  async init(canvas: HTMLCanvasElement): Promise<boolean> {
+  public dispose() {
+    this.onDeviceLost = undefined;
+    this.device?.destroy();
+    this.device = null;
+  }
+
+  async init(canvas: HTMLCanvasElement, steps = 128): Promise<boolean> {
     if (!navigator.gpu) {
       // eslint-disable-next-line no-console
       console.error("WebGPU not supported.");
@@ -114,8 +105,11 @@ export class WebGPURenderer {
       return false;
     }
 
-    this.hdrFormat = selectColorFormat(adapter);
     this.device = await adapter.requestDevice();
+    this.device.lost.then((info) => this.onDeviceLost?.(info.message));
+    this.device.onuncapturederror = (event) => {
+      this.onDeviceLost?.(event.error.message);
+    };
     this.context = canvas.getContext("webgpu");
 
     if (!this.context || !this.device) {
@@ -142,7 +136,7 @@ export class WebGPURenderer {
       minFilter: "linear",
     });
 
-    await this.initPipelines(format);
+    await this.initPipelines(format, steps);
 
     return true;
   }
@@ -162,13 +156,11 @@ export class WebGPURenderer {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
-    // Ray Storage (Binding 2)
-    // Size depends on max resolution. For now, allocate for 1080p full screen rays?
-    const maxRays = 1920 * 1080;
-    const raySize = RAY_PAYLOAD_SIZE;
-    this.rayBuffer = this.device.createBuffer({
-      size: maxRays * raySize,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    // Binding 2 contains eight display controls and the 512-value
+    // Page-Thorne profile. Rays live in the shader's invocation registers.
+    this.diskBuffer = this.device.createBuffer({
+      size: DISK_PARAM_SIZE + 512 * Float32Array.BYTES_PER_ELEMENT,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
   }
 
@@ -212,6 +204,8 @@ export class WebGPURenderer {
     if (!this.device) return;
     this.swapChainFormat = swapChainFormat;
     this.currentMaxSteps = maxSteps;
+    this.ataaBindGroups = [];
+    this.computeBindGroup = null;
 
     // --- Compute Pipeline ---
     // Combine types and compute shader
@@ -296,10 +290,16 @@ export class WebGPURenderer {
       // Invalidate bind groups to force recreation
       this.computeBindGroup = null;
       this.renderBindGroups = [];
+      this.ataaBindGroups = [];
+      this.frameCount = 0;
     }
   }
 
-  public render(camera: CameraUniforms, physics: PhysicsParams) {
+  public render(
+    camera: CameraUniforms,
+    physics: PhysicsParams,
+    params: SimulationParams,
+  ) {
     const [width, height] = physics.resolution;
     if (width !== this.width || height !== this.height) {
       this.resize(width, height);
@@ -313,7 +313,7 @@ export class WebGPURenderer {
       !this.computeTexture ||
       !this.cameraBuffer ||
       !this.physicsBuffer ||
-      !this.rayBuffer ||
+      !this.diskBuffer ||
       !this.sampler
     )
       return;
@@ -328,6 +328,29 @@ export class WebGPURenderer {
     writePhysicsParams(physData, paramsWithFrame);
     this.device.queue.writeBuffer(this.physicsBuffer, 0, physData);
 
+    // Matches Disk in compute.wgsl.ts. A negative first sample selects
+    // the zero-torque fallback while the worker prepares a new profile.
+    const profile = physicsBridge.getDiskLUT();
+    if (profile !== this.uploadedProfile) {
+      const data = profile ? new Float32Array(profile) : new Float32Array([-1]);
+      this.device.queue.writeBuffer(this.diskBuffer, DISK_PARAM_SIZE, data);
+      this.uploadedProfile = profile;
+    }
+    const disk = this.diskData;
+    disk[0] = params.diskTemp * params.mass ** -0.25;
+    disk[1] = params.features?.accretionDisk === false ? 0 : params.diskDensity;
+    disk[2] = REFERENCE_SHOT.disk.gain;
+    disk[3] = params.diskSize;
+    disk[4] = params.diskScaleHeight;
+    disk[5] =
+      params.features?.gravitationalLensing === false ? 0 : params.lensing;
+    disk[6] = params.features?.dopplerBeaming === false ? 0 : 1;
+    disk[7] =
+      params.features?.backgroundStars === false
+        ? 0
+        : (params.starDensity ?? 1);
+    this.device.queue.writeBuffer(this.diskBuffer, 0, disk);
+
     // 2. Create/Update Bind Groups (if needed)
     if (!this.computeBindGroup) {
       this.computeBindGroup = this.device.createBindGroup({
@@ -335,7 +358,7 @@ export class WebGPURenderer {
         entries: [
           { binding: 0, resource: { buffer: this.cameraBuffer } },
           { binding: 1, resource: { buffer: this.physicsBuffer } },
-          { binding: 2, resource: { buffer: this.rayBuffer } },
+          { binding: 2, resource: { buffer: this.diskBuffer } },
           { binding: 3, resource: this.computeTexture.createView() },
         ],
       });
@@ -441,7 +464,10 @@ export class WebGPURenderer {
     });
 
     renderPass.setPipeline(this.renderPipeline);
-    renderPass.setBindGroup(0, this.renderBindGroups[nextHistIdx] ?? this.renderBindGroups[0]!);
+    renderPass.setBindGroup(
+      0,
+      this.renderBindGroups[nextHistIdx] ?? this.renderBindGroups[0]!,
+    );
     renderPass.draw(6);
     renderPass.end();
 

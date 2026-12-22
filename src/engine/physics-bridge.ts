@@ -50,11 +50,7 @@ interface WasmModule {
 }
 
 export type PhysicsStatus =
-  | "initializing"
-  | "worker"
-  | "fallback"
-  | "degraded"
-  | "failed";
+  "initializing" | "worker" | "fallback" | "degraded" | "failed";
 
 export class PhysicsBridge {
   private engine: WasmPhysicsEngine | null = null;
@@ -64,10 +60,14 @@ export class PhysicsBridge {
   private initializationPromise: Promise<void> | null = null;
   private currentMass = 1.0;
   private currentSpin = 0.0;
+  private diskProfile: Float32Array | null = null;
   private lastBuffer: ArrayBuffer | SharedArrayBuffer | null = null;
   private sab: SharedArrayBuffer | null = null;
   private _lastGoodCamera = new Float32Array(64);
   private _lastGoodPhysics = new Float32Array(256); // Expanded for shadow curve (128 used)
+
+  private pendingCamera = new Float32Array(64);
+  private pendingPhysics = new Float32Array(128);
 
   // Persistent views
   private controlView: Float32Array = new Float32Array(0);
@@ -133,11 +133,16 @@ export class PhysicsBridge {
    * Uses exponential backoff: 1s, 2s, 4s between retries.
    */
   private async initializeWithRetry(): Promise<void> {
-    for (let attempt = 0; attempt <= this.MAX_RETRIES; attempt++) {
+    // In a non-isolated browsing context the main-thread WASM path is
+    // available immediately. Retrying cannot enable shared memory.
+    const canShare =
+      typeof Worker !== "undefined" && typeof SharedArrayBuffer !== "undefined";
+    for (let attempt = 0; canShare && attempt <= this.MAX_RETRIES; attempt++) {
       try {
         await this.initializeWorker();
         return; // Success
       } catch (err) {
+        this.releaseWorker();
         const failure = err instanceof Error ? err.message : String(err);
         this.lastWorkerError = failure;
 
@@ -172,7 +177,10 @@ export class PhysicsBridge {
         (await import("blackhole-physics")) as unknown as WasmModule;
       const init = await wasmModuleWrap.default();
       this.wasmMemory = init.memory;
-      this.engine = new wasmModuleWrap.PhysicsEngine(1.0, 0.9);
+      this.engine = new wasmModuleWrap.PhysicsEngine(
+        this.currentMass,
+        this.currentSpin,
+      );
       this.initializeFallbackViews();
       this.workerReady = true;
       this.setStatus("fallback");
@@ -181,6 +189,19 @@ export class PhysicsBridge {
       this.setStatus("failed");
       throw fallbackErr;
     }
+  }
+
+  private releaseWorker() {
+    if (this.worker) {
+      this.worker.onmessage = null;
+      this.worker.onerror = null;
+      this.worker.terminate();
+    }
+    this.worker = null;
+    this.sab = null;
+    this.seqView = null;
+    this.workerReady = false;
+    this.lastSeenSequence = -1;
   }
 
   private async initializeWorker(): Promise<void> {
@@ -200,7 +221,7 @@ export class PhysicsBridge {
     // BUG FIX: Must send mass and spin, otherwise Rust receives NaN
     this.worker.postMessage({
       type: "INIT",
-      data: { sab: this.sab, mass: 1.0, spin: 0.9 },
+      data: { sab: this.sab, mass: this.currentMass, spin: this.currentSpin },
     });
 
     return new Promise<void>((resolve, reject) => {
@@ -211,10 +232,19 @@ export class PhysicsBridge {
       }, 15000);
 
       this.worker.onmessage = (e) => {
-        if (e.data.type === "READY") {
+        if (e.data.type === "DISK_PROFILE") {
+          if (e.data.spin === this.currentSpin)
+            this.diskProfile = e.data.profile;
+        } else if (e.data.type === "READY") {
+          // A slider can move while the worker is awaiting WebAssembly.
+          this.worker?.postMessage({
+            type: "UPDATE_PARAMS",
+            data: { mass: this.currentMass, spin: this.currentSpin },
+          });
           clearTimeout(timeout);
           // eslint-disable-next-line no-console
           console.log("PhysicsBridge: Worker Ready.");
+          this.lastWorkerError = null;
           this.workerReady = true;
           this.lastSequenceChangeMs = Date.now();
           this.setStatus("worker");
@@ -277,7 +307,7 @@ export class PhysicsBridge {
     this.wasmCameraView = new Float32Array(
       buffer,
       this.wasmSABPtr + OFFSETS.CAMERA * 4,
-      16,
+      OFFSETS.PHYSICS - OFFSETS.CAMERA,
     );
     this.wasmPhysicsView = new Float32Array(
       buffer,
@@ -305,6 +335,8 @@ export class PhysicsBridge {
     if (typeof document === "undefined") return () => {};
     const handler = () => {
       if (!this.worker) return;
+      // Background tabs can suspend both heartbeats and animation frames.
+      this.lastSequenceChangeMs = Date.now();
       this.worker.postMessage({
         type: "VISIBILITY",
         data: { hidden: document.visibilityState === "hidden" },
@@ -335,21 +367,13 @@ export class PhysicsBridge {
 
     const attempt = (async () => {
       try {
-        if (this.worker) {
-          try {
-            this.worker.terminate();
-          } catch {
-            // Ignore termination errors — we're replacing the worker anyway.
-          }
-          this.worker = null;
-        }
-        this.workerReady = false;
-        this.lastSeenSequence = -1;
+        this.releaseWorker();
         this.lastSequenceChangeMs = Date.now();
         this.setStatus("initializing");
         await this.initializeWorker();
         // initializeWorker sets status to "worker" on READY.
       } catch (err) {
+        this.releaseWorker();
         this.setStatus("failed");
         throw err;
       } finally {
@@ -374,38 +398,30 @@ export class PhysicsBridge {
     dt: number,
   ): { camera: Float32Array; physics: Float32Array } | null {
     if (this.worker && this.sab && this.seqView) {
-      // Watchdog: the per-tick SAB sequence increments are the worker's
-      // liveness signal. If the worker path is active and the tab is
-      // visible but the sequence hasn't advanced in >5s, the worker loop
-      // has died silently — surface degraded status. Notify only on
-      // transition (setStatus dedupes). Never auto-restart here (rAF
-      // context); the UI restarts via restartWorker().
+      this.controlView[4] = dt;
       const now = Date.now();
-      if (this.lastSequenceChangeMs === 0) {
-        this.lastSequenceChangeMs = now;
-      } else if (this.workerReady) {
-        const visible =
-          typeof document === "undefined" ||
-          document.visibilityState === "visible";
-        if (visible && now - this.lastSequenceChangeMs > 5000) {
+      const seq1 = Atomics.load(this.seqView, OFFSETS.TELEMETRY);
+      // Slow shader compilation can block the main thread for longer than
+      // the watchdog interval. Check the worker's actual progress FIRST,
+      // before treating delayed heartbeat messages as a stalled worker.
+      if ((seq1 & 1) !== 0 || seq1 === this.lastSeenSequence) {
+        if (
+          this.workerReady &&
+          now - this.lastSequenceChangeMs > 5000 &&
+          (typeof document === "undefined" ||
+            document.visibilityState === "visible")
+        ) {
           this.setStatus("degraded");
         }
-      }
-
-      // 1. Write the current frame delta to the shared control block
-      this.controlView[4] = dt;
-
-      // 2. CONSISTENCY CHECK (Anti-Tearing)
-      const seq1 = Atomics.load(this.seqView, OFFSETS.TELEMETRY);
-
-      // Fast path: if sequence hasn't changed since last read, data is the same.
-      // Skip the expensive .set() copy entirely.
-      if (seq1 === this.lastSeenSequence) {
         return { camera: this._lastGoodCamera, physics: this._lastGoodPhysics };
       }
 
-      const camera = this.cameraView;
-      const physics = this.physicsView;
+      // Snapshot between the two sequence reads. Merely storing the views
+      // here would let the worker change the guide during the later copy.
+      const camera = this.pendingCamera;
+      const physics = this.pendingPhysics;
+      camera.set(this.cameraView);
+      physics.set(this.physicsView);
 
       const seq2 = Atomics.load(this.seqView, OFFSETS.TELEMETRY);
       if (seq1 !== seq2) {
@@ -435,8 +451,8 @@ export class PhysicsBridge {
       // Main Thread Fallback path
       // Rebind WASM views every tick to guard against memory.grow() detaching
       // the underlying ArrayBuffer (issue 1.3).
-      this.rebindWasmViews();
       this.engine.tick_sab(dt);
+      this.rebindWasmViews();
 
       // Update shadowing caches from WASM memory
       this._lastGoodCamera.set(this.wasmCameraView);
@@ -448,6 +464,8 @@ export class PhysicsBridge {
   }
 
   public updateParameters(mass: number, spin: number) {
+    if (mass === this.currentMass && spin === this.currentSpin) return;
+    if (spin !== this.currentSpin) this.diskProfile = null;
     this.currentMass = mass;
     this.currentSpin = spin;
 
@@ -504,8 +522,10 @@ export class PhysicsBridge {
   }
 
   public getDiskLUT(): Float32Array | null {
-    if (!this.engine) return null;
-    return this.engine.generate_disk_lut();
+    if (!this.diskProfile && this.engine) {
+      this.diskProfile = this.engine.generate_disk_lut();
+    }
+    return this.diskProfile;
   }
 
   public getSpectrumLUT(
@@ -526,7 +546,7 @@ export class PhysicsBridge {
   public computeISCO(): number {
     return this.engine
       ? this.engine.compute_isco()
-      : iscoRadius(this.currentMass, this.currentSpin);
+      : iscoRadius(this.currentMass, this.currentSpin, this.currentSpin >= 0);
   }
 
   public computePhotonSphere(): number {

@@ -79,6 +79,7 @@ export const BACKGROUND_CHUNK = `
     float hSeed = hash(vec3(cell, faceId * 31.0 + seed));
     // Denser star field where the photographic band is bright.
     float cutoff = clamp(threshold - band * 0.05, 0.3, 0.9995);
+    float footprint = length(fwidth(gp));
     if (hSeed <= cutoff) return vec3(0.0);
 
     // Jitter inside the cell. Keep the point away from the cell border so
@@ -95,14 +96,14 @@ export const BACKGROUND_CHUNK = `
     // would report garbage). This is what keeps stars at least one pixel
     // wide: sub-pixel Gaussians alias into a grey speckle haze instead of
     // resolving into points.
-    float cellsPerPixel = max(fwidth(gp).x + fwidth(gp).y, 1e-6);
+    float cellsPerPixel = max(footprint, 1e-6);
 
     float bright = clamp((hSeed - cutoff) / max(0.0001, 1.0 - cutoff), 0.0, 1.0);
     bright = pow(bright, brightnessPow) * brightnessScale;
 
     // Gaussian with a soft shoulder: a sharp point core plus a faint halo,
     // so the star stays crisp at high resolution without aliasing away.
-    float radius = max(0.04 + bright * 0.04, cellsPerPixel * 0.6);
+    float radius = max(0.03 + bright * 0.025, cellsPerPixel * 0.34);
     radius = min(radius, 0.18);
     float core = exp(-(d * d) / (2.0 * radius * radius));
     float halo = exp(-(d * d) / (2.0 * radius * radius * 6.0)) * 0.08;
@@ -112,18 +113,16 @@ export const BACKGROUND_CHUNK = `
     temp = pow(temp, 1.35); // weight toward cooler stars
     vec3 col = realisticStarColor(temp);
 
-    // Very calm variability on the brightest stars only (<=9% at <1Hz).
-    // Brightness-only: the star's position never moves with time.
-    float twinkle = 1.0;
-    #if !defined(RAY_QUALITY_LOW) && !defined(RAY_QUALITY_OFF)
-    if (bright > 0.55) {
-      float phase = hash(vec3(cell, faceId * 19.0 + seed + 41.3)) * 6.2831;
-      float speed = 0.35 + hash(vec3(cell, faceId * 23.0 + seed + 89.7)) * 0.6;
-      twinkle = 0.955 + 0.045 * sin(u_time * speed + phase);
-    }
-    #endif
+    // A distant point source has no atmospheric scintillation in vacuum.
+    return col * bright * shape / (1.0 + 2.5 * footprint * footprint);
+  }
 
-    return col * bright * shape * twinkle;
+  // E is the photon energy at infinity for unit energy at the camera.
+  // Apply the bolometric response to the scene-linear RGB sky. Like the
+  // disk, bound the shift before the display transform near the horizon.
+  float skyGain(float E) {
+    float g = 1.0/max(0.25, E);
+    return g*g*g*g;
   }
 
   vec3 starfield(vec3 dir) {
@@ -137,28 +136,11 @@ export const BACKGROUND_CHUNK = `
     float bandLuma = dot(band, vec3(0.2126, 0.7152, 0.0722));
     float bandNorm = clamp(bandLuma * 6.0, 0.0, 1.0);
 
-    // --- Procedural stars: sharp points, independent of the plate's blur ---
-    // Density scales the hash cutoff linearly: density 0.0 -> cutoff 1.0
-    // (no stars at all, a pure black sky) up to density 2.0 -> cutoff ~0.86
-    // (a rich photographic field). The previous 1.0 - density offset was
-    // inverted: density 0 still added 0.07 to every cutoff, so a "dark" sky
-    // stayed densely starred. The reference frame is a near-black sky with
-    // only the disk annulus lit, so the starfield must truly vanish at 0.
+
     float density = clamp(u_star_density, 0.0, 2.0);
-    float cutoffFloor = 1.0 - density * 0.07;
-
-    vec3 stars = vec3(0.0);
-    // Bright, rare, colored stars
-    stars += starLayer(dir, 110.0, clamp(0.997 - density * 0.07, cutoffFloor, 0.9995), 4.5, 1.3, 0.0, bandNorm);
-    // Mid field
-    stars += starLayer(dir, 300.0, clamp(0.985 - density * 0.07, cutoffFloor, 0.9995), 5.0, 0.8, 217.3, bandNorm);
-    // Dense faint field (this is what reads as "photographic density")
-    stars += starLayer(dir, 640.0, clamp(0.962 - density * 0.07, cutoffFloor, 0.9995), 7.0, 0.40, 433.7, bandNorm);
-    // Very faint dust of stars
-    stars += starLayer(dir, 1100.0, clamp(0.94 - density * 0.07, cutoffFloor, 0.9995), 11.0, 0.20, 617.3, bandNorm);
-
-    // Render the photographic plate at its natural brightness so the space
-    // matches public/textures/Background.jpg instead of being crushed to black.
+    if (density == 0.0) return band;
+    vec3 stars = starLayer(dir, 160.0, 1.0 - density * 0.055, 3.0, 0.50, 0.0, bandNorm);
+    stars += starLayer(dir, 420.0, 1.0 - density * 0.115, 5.0, 0.22, 217.3, bandNorm);
     return band + stars;
   }
 `;

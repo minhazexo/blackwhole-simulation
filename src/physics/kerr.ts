@@ -62,12 +62,9 @@ export function iscoRadius(
   if (absS < 1e-3) return 6 * mass;
   const z1 =
     1 +
-    Math.cbrt(1 - absS * absS) *
-      (Math.cbrt(1 + absS) + Math.cbrt(1 - absS));
+    Math.cbrt(1 - absS * absS) * (Math.cbrt(1 + absS) + Math.cbrt(1 - absS));
   const z2 = Math.sqrt(3 * absS * absS + z1 * z1);
-  const root = Math.sqrt(
-    Math.max(0, (3 - z1) * (3 + z1 + 2 * z2)),
-  );
+  const root = Math.sqrt(Math.max(0, (3 - z1) * (3 + z1 + 2 * z2)));
   return prograde ? mass * (3 + z2 - root) : mass * (3 + z2 + root);
 }
 
@@ -91,4 +88,18 @@ export function ergosphereRadius(
 /** Schwarzschild shadow (critical impact parameter): 3 sqrt(3) M. */
 export function shadowRadius(mass: number): number {
   return 3 * Math.sqrt(3) * mass;
+}
+
+/** Angular velocity -g_tφ/g_φφ of a locally nonrotating observer, in
+ * inverse geometric length. Uses the continuous limit on the polar axis. */
+export function frameDraggingOmega(
+  mass: number,
+  spin: number,
+  r: number,
+  sinSquaredTheta: number,
+): number {
+  const a = mass * clampSpin(spin);
+  const delta = r * r - 2 * mass * r + a * a;
+  const area = (r * r + a * a) ** 2 - a * a * delta * sinSquaredTheta;
+  return area > 0 ? (2 * mass * a * r) / area : 0;
 }

@@ -98,7 +98,7 @@ export const ControlSlider = ({
           </span>
         </span>
       </div>
-      <div className="relative h-4 w-full flex items-center">
+      <div className="relative h-7 w-full flex items-center focus-within:outline focus-within:outline-1 focus-within:outline-amber-200">
         <div className="absolute left-0 right-0 h-[2px] bg-white/[0.08] rounded-full overflow-hidden">
           <div
             className="h-full bg-gradient-to-r from-white/20 to-white/90 rounded-full transition-all duration-300"
@@ -107,6 +107,8 @@ export const ControlSlider = ({
         </div>
         <input
           type="range"
+          aria-label={label}
+          aria-valuetext={value.toFixed(decimals) + " " + unit}
           min={minPos}
           max={maxPos}
           step={logarithmic ? (maxPos - minPos) / 200 : step}
@@ -139,7 +141,7 @@ export const QUALITY_LEVELS: { id: RayTracingQuality; label: string }[] = [
 
 export const SectionHeader = ({ label }: { label: string }) => (
   <div className="flex items-center gap-2 text-white mb-4 px-0.5">
-    <div className="w-1.5 h-1.5 rounded-full bg-green-500 shadow-[0_0_12px_rgba(34,197,94,0.5)]" />
+    <div className="w-1.5 h-1.5 rounded-full bg-amber-200" />
     <span className="text-[8px] font-black uppercase tracking-[0.3em] whitespace-nowrap">
       {label}
     </span>

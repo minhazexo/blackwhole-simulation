@@ -254,49 +254,368 @@
   transform-origin: bottom;
 }
 
-/* Film grain animation for CinematicOverlay */
-@keyframes grain {
-  0%,
-  100% {
-    transform: translate(0, 0);
+/* Keep the optics clear between the instrument strip and the controls. */
+.simulation-root {
+  --hud-x: clamp(16px, 3vw, 56px);
+  --hud-y: clamp(16px, 4dvh, 44px);
+  --hud-l: max(var(--hud-x), env(safe-area-inset-left));
+  --hud-r: max(var(--hud-x), env(safe-area-inset-right));
+  --hud-b: max(var(--hud-y), env(safe-area-inset-bottom));
+  --gold: #ffcc91;
+  font-family: var(--font-inter), sans-serif;
+}
+.simulation-header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 30;
+  pointer-events: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: max(var(--hud-y), env(safe-area-inset-top)) var(--hud-r) 64px
+    var(--hud-l);
+  background: linear-gradient(#000c, transparent);
+}
+.simulation-brand {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+}
+.simulation-brand h1 {
+  font-size: clamp(17px, 1.6vw, 24px);
+  font-weight: 550;
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+}
+.simulation-brand h1 span {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-top: 4px;
+}
+.metric-strip {
+  display: flex;
+  gap: clamp(14px, 2.6vw, 46px);
+}
+.metric-name {
+  font:
+    10px ui-monospace,
+    monospace;
+  letter-spacing: 0.12em;
+  color: #bcbaba;
+  text-transform: uppercase;
+  margin-bottom: 5px;
+}
+.tour-launch,
+.guide-toggle,
+.settings-node {
+  position: fixed;
+  bottom: var(--hud-b);
+  z-index: 40;
+}
+.guide-toggle {
+  left: var(--hud-l);
+  width: 156px;
+}
+.guide-toggle:has([aria-expanded="true"]) {
+  width: 420px;
+  background: #101010f7;
+  max-width: calc(100vw - var(--hud-l) - var(--hud-r));
+  z-index: 51;
+}
+.settings-node {
+  right: var(--hud-r);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.settings-node > div {
+  margin: 0;
+}
+.settings-node button,
+.settings-node a,
+.quantum-toggle,
+.tour-launch button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: #090909bd;
+  border-radius: 99px;
+  min-height: 46px;
+  min-width: 46px;
+  border: 1px solid #ffffff38;
+  font-size: 13px;
+}
+.settings-node > button,
+.quantum-toggle {
+  padding: 0 16px;
+}
+.settings-node button svg {
+  width: 19px;
+  height: 19px;
+}
+.settings-node button:hover,
+.quantum-toggle:hover,
+.guide-toggle:hover {
+  border-color: #ffcc91a3;
+}
+.quantum-toggle,
+.quantum-panel {
+  position: absolute;
+  right: var(--hud-r);
+  top: calc(max(var(--hud-y), env(safe-area-inset-top)) + 66px);
+  z-index: 40;
+}
+.quantum-toggle {
+  font-size: 12px;
+  min-height: 40px;
+  min-width: 44px;
+}
+.quantum-toggle svg {
+  color: var(--gold);
+}
+.quantum-panel {
+  display: flex;
+  flex-direction: column;
+  background: #101010fa;
+  padding: 6px 10px 16px;
+  border-radius: 18px;
+  width: min(335px, calc(100% - var(--hud-l) - var(--hud-r)));
+  max-height: calc(100dvh - 145px);
+  overflow-y: auto;
+  gap: 8px;
+  border: 1px solid #ffffff20;
+}
+.quantum-panel > * {
+  flex-shrink: 0;
+}
+.tour-launch {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.tour-launch button {
+  background: var(--gold);
+  color: #271707;
+  border: 1px solid #ffe6ba;
+  white-space: nowrap;
+  padding: 0 24px;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 3px 30px #ec944421;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+.tour-launch button:hover {
+  background: #ffe1ba;
+  transform: translateY(-2px);
+}
+.settings-layer {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  z-index: 55;
+  pointer-events: none;
+  padding: max(12px, env(safe-area-inset-top)) var(--hud-r)
+    max(12px, env(safe-area-inset-bottom)) var(--hud-l);
+}
+.settings-panel {
+  width: min(100%, 850px);
+  max-height: min(780px, 100%);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid #ffffff2e;
+  background: #101010f7;
+  box-shadow: 0 12px 50px #0009;
+  border-radius: 22px;
+  padding: 12px 20px;
+}
+.settings-layer {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-title,
+.settings-tabs,
+.settings-radii,
+.settings-footer {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.settings-title h2 {
+  font-size: 18px;
+  letter-spacing: -0.03em;
+  margin-right: auto;
+}
+.settings-panel button {
+  min-height: 42px;
+}
+.settings-title button,
+.settings-footer button,
+.settings-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 42px;
+  gap: 6px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.settings-panel button:hover {
+  background-color: #ffffff14;
+}
+.settings-tabs,
+.settings-footer {
+  gap: 6px;
+  padding: 6px 0;
+}
+.settings-tabs button,
+.settings-footer button {
+  flex: 1;
+  border: 1px solid #ffffff15;
+}
+.settings-tabs [aria-pressed="true"] {
+  border-color: #ffcc9180;
+  background: #ffcc9114;
+  color: var(--gold);
+}
+.settings-footer button:last-child {
+  color: #1f160b;
+  background: var(--gold);
+  font-weight: 600;
+}
+.settings-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 0 4px 16px;
+}
+.settings-radii {
+  justify-content: space-around;
+  font:
+    13px ui-monospace,
+    monospace;
+  padding: 14px 0 18px;
+  text-align: center;
+}
+.settings-radii span {
+  font-size: 10px;
+  color: #bbb;
+  display: block;
+  margin-bottom: 4px;
+}
+.settings-scroll [class*="text-[8px]"],
+.settings-scroll [class*="text-[9px]"] {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+.settings-scroll button span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.settings-scroll input[type="range"] {
+  touch-action: pan-y;
+}
+@media (max-width: 740px) {
+  .simulation-brand {
+    gap: 8px;
   }
-  10% {
-    transform: translate(-5%, -10%);
+  .simulation-brand img {
+    width: 32px;
+    height: 32px;
   }
-  20% {
-    transform: translate(-15%, 5%);
+  .simulation-brand h1 {
+    font-size: 16px;
   }
-  30% {
-    transform: translate(7%, -25%);
+  .simulation-brand h1 span {
+    font-size: 8px;
   }
-  40% {
-    transform: translate(-5%, 25%);
+  .metric-strip > div:nth-child(n + 4),
+  .settings-node > button span,
+  .quantum-toggle span {
+    display: none;
   }
-  50% {
-    transform: translate(-15%, 10%);
+  .metric-name {
+    font-size: 9px;
+    letter-spacing: 0.06em;
   }
-  60% {
-    transform: translate(15%, 0%);
+  .settings-node > button,
+  .quantum-toggle {
+    padding: 0;
   }
-  70% {
-    transform: translate(0%, 15%);
+  .settings-node > div {
+    position: absolute;
+    bottom: 56px;
+    right: 0;
   }
-  80% {
-    transform: translate(3%, 35%);
+  .quantum-toggle,
+  .quantum-panel {
+    top: calc(max(var(--hud-y), env(safe-area-inset-top)) + 54px);
   }
-  90% {
-    transform: translate(-10%, 10%);
+  .settings-layer {
+    padding: env(safe-area-inset-top) max(6px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  }
+  .settings-panel {
+    padding: 8px 10px;
   }
 }
-
-/* Scene dwell countdown for CinematicOverlay: sweeps left→right over the
-   scene's dwell duration. Restarted by remounting the element (key=id) and
-   frozen with animation-play-state while the tour is paused. */
-@keyframes scene-dwell {
-  from {
-    transform: scaleX(0);
+@media (max-width: 639px) {
+  .guide-toggle {
+    width: 46px;
   }
-  to {
-    transform: scaleX(1);
+}
+@media (max-width: 420px) {
+  .metric-strip > div:nth-child(2) {
+    display: none;
   }
+}
+@media (max-height: 500px) {
+  .settings-panel {
+    padding: 4px 12px;
+  }
+  .settings-tabs,
+  .settings-footer {
+    padding: 2px 0;
+  }
+  .settings-panel button {
+    min-height: 38px;
+  }
+  .settings-radii {
+    padding: 6px 0;
+  }
+}
+.spacetime-tools {
+  position: absolute;
+  left: var(--hud-l);
+  bottom: calc(var(--hud-b) + 62px);
+  z-index: 10;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #090914da;
+  border-radius: 14px;
+  font:
+    11px ui-monospace,
+    monospace;
+  color: #e8e8f7;
+}
+.spacetime-tools button {
+  min-height: 42px;
+  background: #ffffff12;
+  border-radius: 10px;
+  padding: 0 12px;
+  margin-right: 4px;
+}
+.spacetime-tools button[aria-pressed="true"] {
+  color: var(--gold);
 }

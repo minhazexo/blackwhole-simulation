@@ -5,7 +5,6 @@ import { BloomManager } from "@/rendering/bloom";
 import { ReprojectionManager } from "@/rendering/reprojection";
 import {
   createNoiseTexture,
-  createBlueNoiseTexture,
   getSharedQuadBuffer,
   createTextureFromData,
 } from "@/utils/webgl-utils";
@@ -13,7 +12,7 @@ import { UniformBatcher } from "@/utils/cpu-optimizations";
 import { SIMULATION_CONFIG } from "@/config/simulation.config";
 import { DEFAULT_FEATURES, getMaxRaySteps } from "@/config/feature-flags";
 import { isMobileDevice, isSoftwareWebGL } from "@/utils/device-detection";
-import { SimulationParams } from "@/types/simulation";
+import { diskFlags, type SimulationParams } from "@/types/simulation";
 import { physicsBridge } from "@/engine/physics-bridge";
 import { liveCamera } from "@/engine/camera-live";
 import {
@@ -24,7 +23,6 @@ import {
 } from "@/performance/monitor";
 import type { RayTracingQuality } from "@/types/features";
 import { PERFORMANCE_CONFIG } from "@/config/performance.config";
-import { PHYSICS_CONSTANTS } from "@/config/physics.config";
 import { REFERENCE_SHOT } from "@/config/reference-shot.config";
 
 export interface WebGLError {
@@ -51,7 +49,15 @@ const SIMULATION_UNITS_PER_SECOND = 0.6;
 const POST_BYPASS_ENGAGE_FPS = 52;
 const POST_BYPASS_RELEASE_FPS = 57;
 
+// Centered four-sample rotated grid. TAA resolves the sequence in HDR.
+const JITTER = [-0.375, -0.125, 0.125, -0.375, 0.375, 0.125, -0.125, 0.375];
+
 export class WebGLRenderer {
+  private jitterIndex = 0;
+  private lastZoom = 0;
+  private lastScale = 0;
+  private targetScale = 1;
+  private textureLimit = 0;
   private gl: WebGL2RenderingContext | null = null;
   private program: WebGLProgram | null = null;
   private shaderManager: ShaderManager | null = null;
@@ -72,9 +78,9 @@ export class WebGLRenderer {
   public onQualityChange?: (quality: RayTracingQuality) => void;
 
   private noiseTex: WebGLTexture | null = null;
-  private blueNoiseTex: WebGLTexture | null = null;
   private diskLUT: WebGLTexture | null = null;
-  private spectrumLUT: WebGLTexture | null = null;
+  private uploadedProfile: Float32Array | null = null;
+  private shadowInclination = -1;
   /** Equirectangular Milky Way plate (public/textures). Never re-uploaded. */
   private milkywayTex: WebGLTexture | null = null;
   private skyTextureRequested = false;
@@ -84,12 +90,6 @@ export class WebGLRenderer {
   private time = 0;
   private isCameraMoving = false;
   private lastMouse = { x: 0, y: 0 };
-  // Memoized software-WebGL feature override (was a fresh object + fresh
-  // JSON.stringify every frame on the software path).
-  private lastForcedInput: import("@/types/features").FeatureToggles | null =
-    null;
-  private forcedFeatures: import("@/types/features").FeatureToggles | null =
-    null;
   private performanceMonitor = new PerformanceMonitor();
   private lastFrameTime = performance.now();
   private lastMetricsUpdate = 0;
@@ -174,6 +174,7 @@ export class WebGLRenderer {
       );
     }
 
+    this.textureLimit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     this.width = canvas.width;
     this.height = canvas.height;
 
@@ -228,7 +229,6 @@ export class WebGLRenderer {
     const gl = this.gl;
 
     this.noiseTex = createNoiseTexture(gl, 256);
-    this.blueNoiseTex = createBlueNoiseTexture(gl, 256);
     this.loadSkyTexture();
 
     // LUTs will be initialized when physics starts
@@ -351,9 +351,9 @@ export class WebGLRenderer {
     this.width = width;
     this.height = height;
 
-    if (this.bloomManager) this.bloomManager.resize(width, height);
-    if (this.reprojectionManager)
-      this.reprojectionManager.resize(width, height);
+    // Allocate once on the next frame at the selected sampling scale.
+    this.targetScale = 0;
+    this.lastScale = 0;
   }
 
   /**
@@ -446,6 +446,7 @@ export class WebGLRenderer {
     // idle), which stepped the camera visibly AND made motion detection
     // stutter (TAA flickering on/off at the sync cadence). Falls back to
     // the prop before the first live push (seq === 0).
+    const camZoom = liveCamera.zoom ?? params.zoom;
     const camU =
       liveCamera.seq > 0 ? liveCamera.theta / (2 * Math.PI) : mouse.x;
     const camV = liveCamera.seq > 0 ? liveCamera.phi / Math.PI : mouse.y;
@@ -456,16 +457,18 @@ export class WebGLRenderer {
     const nowMotion = performance.now();
     const dx = Math.abs(camU - this.lastMouse.x);
     const dy = Math.abs(camV - this.lastMouse.y);
-    if (dx > 0.0001 || dy > 0.0001) {
+    if (dx > 0.0001 || dy > 0.0001 || this.lastZoom !== camZoom) {
+      this.lastZoom = camZoom;
       this.lastMotionTime = nowMotion;
     }
-    this.isCameraMoving = nowMotion - this.lastMotionTime < 300;
+    this.isCameraMoving =
+      this.lastScale > 0 && nowMotion - this.lastMotionTime < 300;
     // Avoid per-frame object spread ({ ...mouse } = 60 allocs/sec).
     this.lastMouse.x = camU;
     this.lastMouse.y = camV;
 
     // 2. Physics / LUT Sync
-    this.syncLUTs();
+    this.syncDiskProfile();
 
     // --- Clock / Dynamic Resolution & Metrics ---
     const now = performance.now();
@@ -488,7 +491,11 @@ export class WebGLRenderer {
     // Auto-Tune off = fully locked: the monitor's own 3s calibration must
     // not report a lower quality or nudge resolution behind the user's back.
     this.performanceMonitor.setAutoTuneEnabled(!!params.adaptiveResolution);
-    const metrics = this.performanceMonitor.updateMetrics(cappedDelta);
+    // Cap the animation step separately. Clipping slow render timings to
+    // 100 ms would report at least 10 FPS even on a much slower CPU.
+    const metrics = this.performanceMonitor.updateMetrics(
+      Math.min(deltaTime, 5000),
+    );
 
     // UNIFIED ADAPTIVE RESOLUTION (single owner).
     // The PerformanceMonitor PID (stepped inside updateMetrics above) is the
@@ -516,6 +523,43 @@ export class WebGLRenderer {
         deviceCap,
       );
     }
+    // Bound software rasterization by pixel count. All quality rungs
+    // still integrate rays, including drag and the lensed far-side image.
+    if (this.isSoftwareWebGL) {
+      const pixels = this.isCameraMoving ? 120000 : 480000;
+      dynamicRenderScale = Math.min(
+        dynamicRenderScale,
+        Math.sqrt(pixels / (this.width * this.height)),
+      );
+    }
+
+    // A virtual viewport handles scales up to 1. Supersampling needs
+    // larger HDR and history targets, followed by a full-canvas downsample.
+    // Quantize allocations so Auto-Tune can vary the viewport within them.
+    const limit = Math.max(
+      1,
+      this.textureLimit / Math.max(this.width, this.height),
+    );
+    dynamicRenderScale = Math.min(dynamicRenderScale, limit);
+    const capacity = Math.min(
+      limit,
+      Math.max(1, Math.ceil(dynamicRenderScale * 4) / 4),
+    );
+    if (this.targetScale !== capacity) {
+      const w = Math.floor(this.width * capacity);
+      const h = Math.floor(this.height * capacity);
+      this.bloomManager?.resize(w, h, this.width, this.height);
+      this.reprojectionManager?.resize(w, h);
+      this.targetScale = capacity;
+    }
+    const textureScale = dynamicRenderScale / capacity;
+    const rayWidth = Math.floor(
+      Math.floor(this.width * capacity) * textureScale,
+    );
+    const rayHeight = Math.floor(
+      Math.floor(this.height * capacity) * textureScale,
+    );
+
     // Feed the effective scale back every frame so PID state stays coherent
     // (output clamp doubles as anti-windup), the UI reports the true scale,
     // and re-enabling adaptive resumes bumplessly from the manual value.
@@ -535,37 +579,14 @@ export class WebGLRenderer {
       }
     }
 
-    // Software WebGL (CPU rendering) is ~100x slower for compute shaders.
-    // Force maximum performance settings when detected. The override object
-    // is memoized per input reference (it was rebuilt every frame).
-    // DEFAULT_FEATURES supplies every required toggle so the spread
-    // satisfies FeatureToggles even when params.features is partial.
-    let features = params.features || DEFAULT_FEATURES;
-    if (this.isSoftwareWebGL) {
-      if (params.features !== this.lastForcedInput || !this.forcedFeatures) {
-        this.lastForcedInput = params.features ?? null;
-        this.forcedFeatures = {
-          ...DEFAULT_FEATURES,
-          ...params.features,
-          rayTracingQuality: "off" as const,
-          bloom: false,
-          photonSphereGlow: false,
-          relativisticJets: false,
-          gravitationalRedshift: false,
-          kerrShadow: false,
-          backgroundStars: false,
-        };
-      }
-      features = this.forcedFeatures ?? DEFAULT_FEATURES;
-    }
-
-    // 3. Render Pass
-    // Recompile shader if feature toggles changed (cached if same)
+    const features = params.features ?? DEFAULT_FEATURES;
     this.recompileShader(features);
-    if (!this.program) return; // Recompile may have invalidated program
-    const maxSteps = this.isSoftwareWebGL
-      ? 16 // Minimal steps for software WebGL
-      : getMaxRaySteps(features.rayTracingQuality, this.isMobileDeviceCached);
+    if (!this.program) return;
+    const steps = getMaxRaySteps(
+      features.rayTracingQuality,
+      this.isMobileDeviceCached,
+    );
+    const maxSteps = this.isSoftwareWebGL ? Math.min(steps, 64) : steps;
 
     // Anchor the governor ceiling + monitor display to the live quality.
     // Distinguishes user-driven changes (new ceiling + 15s grace so the
@@ -609,7 +630,8 @@ export class WebGLRenderer {
     if (this.bloomManager) {
       this.bloomManager.updateConfig({
         enabled: bloomEffective,
-        // Intensity/Threshold could come from params too if added to UI
+        intensity: 0.38,
+        threshold: 0.18,
       });
     }
 
@@ -670,12 +692,7 @@ export class WebGLRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, targetFB);
     const beganOffscreen = targetFB !== null;
 
-    gl.viewport(
-      0,
-      0,
-      this.width * dynamicRenderScale,
-      this.height * dynamicRenderScale,
-    );
+    gl.viewport(0, 0, rayWidth, rayHeight);
     gl.useProgram(this.program);
 
     // Bind Textures
@@ -686,84 +703,61 @@ export class WebGLRenderer {
       gl.bindTexture(gl.TEXTURE_2D, this.noiseTex);
       this.uniformBatcher.set("u_noiseTex", 2);
     }
-    if (this.blueNoiseTex) {
-      gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D, this.blueNoiseTex);
-      this.uniformBatcher.set("u_blueNoiseTex", 3);
-    }
-    if (this.diskLUT) {
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, this.diskLUT);
-      this.uniformBatcher.set("u_diskLUT", 4);
-    }
-    if (this.spectrumLUT) {
-      gl.activeTexture(gl.TEXTURE5);
-      gl.bindTexture(gl.TEXTURE_2D, this.spectrumLUT);
-      this.uniformBatcher.set("u_spectrumLUT", 5);
-    }
+    this.uniformBatcher.set1f("u_profileReady", this.uploadedProfile ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.diskLUT ?? this.noiseTex);
+    this.uniformBatcher.set("u_diskLUT", 4);
     if (this.milkywayTex) {
       gl.activeTexture(gl.TEXTURE6);
       gl.bindTexture(gl.TEXTURE_2D, this.milkywayTex);
       this.uniformBatcher.set("u_milkywayTex", 6);
     }
 
-    // Physics Bridge Integration (zero-alloc: reuse _shadowCurve)
-    let shadowShiftMin = -(params.mass * 2.0) * 2.6; // Fallback
-    let shadowShiftMax = params.mass * 2.0 * 2.6;
-    const shadowCurve = this._shadowCurve;
-    let shadowCount = 0;
-
-    if (physicsBridge && physicsBridge.isReady()) {
-      const telemetry = physicsBridge.tick(0.016); // keep telemetry alive
-      if (telemetry && (telemetry.physics[15] ?? 0) > 0.0) {
-        shadowShiftMin = telemetry.physics[4] ?? 0;
-        shadowShiftMax = telemetry.physics[5] ?? 0;
-        shadowCount = telemetry.physics[15] ?? 0;
-
-        for (let i = 0; i < 128; i++) {
-          shadowCurve[i] = telemetry.physics[16 + i] ?? 0;
-        }
+    const telemetry = physicsBridge.isReady()
+      ? physicsBridge.tick(cappedDelta / 1000)
+      : null;
+    if (features.kerrShadow && telemetry) {
+      const inclination = camV * Math.PI;
+      if (Math.abs(inclination - this.shadowInclination) > 0.0001) {
+        // Axisymmetry makes inclination the only relevant camera angle.
+        physicsBridge.setCameraState(
+          { x: 0, y: Math.cos(inclination), z: -Math.sin(inclination) },
+          { x: 0, y: 0, z: 0 },
+        );
+        this.shadowInclination = inclination;
       }
+      const count = telemetry.physics[15] ?? 0;
+      this.uniformBatcher.set1f("u_shadowCount", count);
+      for (let i = 0; i < count * 2; i++) {
+        this._shadowCurve[i] = telemetry.physics[16 + i] ?? 0;
+      }
+      this.uniformBatcher.set("u_shadowCurve", this._shadowCurve);
     }
 
-    // Default Schwarzschild fallback if telemetry is missing or zeros
-    if (shadowCount <= 0) {
-      const b_crit = 3 * Math.sqrt(3) * params.mass;
-      shadowCount = 64;
-      for (let i = 0; i < 64; i++) {
-        const phi = (i / 64) * Math.PI * 2.0;
-        shadowCurve[i * 2] = Math.cos(phi) * b_crit;
-        shadowCurve[i * 2 + 1] = Math.sin(phi) * b_crit;
-      }
-    }
-
-    this.uniformBatcher.set1f("u_shadowCount", shadowCount);
-
-    this.uniformBatcher.set2f("u_shadowShift", shadowShiftMin, shadowShiftMax);
-    this.uniformBatcher.set("u_shadowCurve", shadowCurve);
-
-    // CAMERA: Compute from useCamera's spherical coordinates.
-    //
-    // useCamera encodes its state as:
-    //   mouse.x = cameraState.theta / (2 * PI)  -- azimuthal angle [0, 1]
-    //   mouse.y = cameraState.phi / PI           -- polar angle [0, 1]
-    //
-    // We set u_camPos = (0,0,0) to trigger the FALLBACK camera in the shader,
-    // which uses u_mouse + u_zoom for a proper spherical camera. This ensures
-    // all user interaction (drag, auto-spin, cinematic) is reflected.
-    this.uniformBatcher.set3f("u_camPos", 0.0, 0.0, 0.0);
-    this.uniformBatcher.set4f("u_camQuat", 0.0, 0.0, 0.0, 1.0);
+    // Reset the accumulation when the virtual viewport changes.
+    const scaleChanged = dynamicRenderScale !== this.lastScale;
+    this.lastScale = dynamicRenderScale;
+    // With long software frames subpixel jitter is visible as flicker.
+    const jitter =
+      !this.isSoftwareWebGL &&
+      !this.taaBypassed &&
+      !this.isCameraMoving &&
+      !params.paused;
+    const index = this.jitterIndex;
+    this.uniformBatcher.set2f(
+      "u_jitter",
+      jitter ? (JITTER[index] ?? 0) : 0,
+      jitter ? (JITTER[index + 1] ?? 0) : 0,
+    );
+    if (jitter) this.jitterIndex = (index + 2) % JITTER.length;
 
     // Set Common Uniforms
-    this.uniformBatcher.set2f(
-      "u_resolution",
-      this.width * dynamicRenderScale,
-      this.height * dynamicRenderScale,
-    );
+    this.uniformBatcher.set2f("u_resolution", rayWidth, rayHeight);
     this.uniformBatcher.set1f("u_time", this.time);
+    this.uniformBatcher.set("u_diskFlags", diskFlags(params));
     this.uniformBatcher.set1f("u_mass", params.mass);
-    this.uniformBatcher.set1f("u_spin", params.spin * params.mass);
-    this.uniformBatcher.set1f("u_zoom", params.zoom * 2.0); // FIX: Decoupled from mass so it grows visibly
+    this.uniformBatcher.set1f("u_spin", params.spin);
+    this.uniformBatcher.set1f("u_zoom", camZoom * 2.0); // r/M = 2 distance/Rs
     this.uniformBatcher.set1f(
       "u_disk_size",
       params.diskSize ?? SIMULATION_CONFIG.diskSize.default,
@@ -772,15 +766,7 @@ export class WebGLRenderer {
       "u_disk_scale_height",
       params.diskScaleHeight ?? SIMULATION_CONFIG.diskScaleHeight.default,
     );
-    this.uniformBatcher.set1f("u_maxRaySteps", maxSteps);
-    this.uniformBatcher.set1f(
-      "u_show_redshift",
-      features.gravitationalRedshift ? 1.0 : 0.0,
-    );
-    this.uniformBatcher.set1f(
-      "u_show_kerr_shadow",
-      features.kerrShadow ? 1.0 : 0.0,
-    );
+    this.uniformBatcher.set("u_maxRaySteps", maxSteps);
     this.uniformBatcher.set1f("u_lensing_strength", params.lensing ?? 1.0);
     // Composition: camera roll about the view axis (degrees -> radians) plus
     // the sky/disk exposure constants from the reference-shot config.
@@ -788,19 +774,8 @@ export class WebGLRenderer {
       "u_roll",
       ((params.roll ?? REFERENCE_SHOT.camera.rollDeg) * Math.PI) / 180,
     );
-    // Disk-local roll: tilts the accretion disk relative to the sky without
-    // rotating the star field, which is how the reference frame's disk angle
-    // is reproduced while the background stays pixel-identical.
-    this.uniformBatcher.set1f(
-      "u_disk_roll",
-      (REFERENCE_SHOT.camera.diskRollDeg * Math.PI) / 180,
-    );
     this.uniformBatcher.set1f("u_milkywayGain", REFERENCE_SHOT.sky.gain);
     this.uniformBatcher.set1f("u_diskGain", REFERENCE_SHOT.disk.gain);
-    this.uniformBatcher.set1f(
-      "u_frame_dragging_strength",
-      PHYSICS_CONSTANTS.gravity.frameDraggingStrength,
-    );
     // Upload mouse (spherical camera coords computed at the top of this
     // frame from the live bus — see note there).
     this.uniformBatcher.set2f("u_mouse", camU, camV);
@@ -843,17 +818,14 @@ export class WebGLRenderer {
         if (this.taaBypassed || !this.reprojectionManager) {
           // Load-shed path: no TAA, no bloom -- but still tone-map + gamma
           // through the combine shader's identity mode.
-          this.bloomManager.drawTextureToScreen(
-            sceneTexture,
-            dynamicRenderScale,
-          );
+          this.bloomManager.drawTextureToScreen(sceneTexture, textureScale);
         } else {
           // Resolve TAA (Temporal Anti-Aliasing)
           this.reprojectionManager.resolve(
             sceneTexture,
             0.75,
-            this.isCameraMoving,
-            dynamicRenderScale,
+            this.isCameraMoving || scaleChanged,
+            textureScale,
           );
 
           const resolved = this.reprojectionManager.getResultTexture();
@@ -863,26 +835,17 @@ export class WebGLRenderer {
             // bloom. Even if bloomManager exists, we must only apply the
             // effect if the FEATURE TOGGLE is active AND not load-shed.
             if (bloomEffective) {
-              this.bloomManager.applyBloomToTexture(
-                resolved,
-                dynamicRenderScale,
-              );
+              this.bloomManager.applyBloomToTexture(resolved, textureScale);
             } else {
               // If bloom disabled, just draw the TAA-resolved frame to screen
-              this.bloomManager.drawTextureToScreen(
-                resolved,
-                dynamicRenderScale,
-              );
+              this.bloomManager.drawTextureToScreen(resolved, textureScale);
             }
           } else {
             // Fallback if TAA failed (should rarely happen)
             if (bloomEffective) {
-              this.bloomManager.applyBloom(dynamicRenderScale);
+              this.bloomManager.applyBloom(textureScale);
             } else {
-              this.bloomManager.drawTextureToScreen(
-                sceneTexture,
-                dynamicRenderScale,
-              );
+              this.bloomManager.drawTextureToScreen(sceneTexture, textureScale);
             }
           }
         }
@@ -892,60 +855,30 @@ export class WebGLRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  private syncLUTs() {
-    if (!this.gl) return;
+  private syncDiskProfile() {
     const gl = this.gl;
-
-    // BUG FIX: getDiskLUT() and getSpectrumLUT() check `this.engine` which
-    // is null in worker mode (the production path). These methods only work
-    // in the main-thread fallback path. Wrap in try/catch to prevent
-    // silent exceptions from killing the render loop.
-    try {
-      if (!this.diskLUT) {
-        const data = physicsBridge.getDiskLUT();
-        if (data) {
-          this.diskLUT = createTextureFromData(gl, {
-            width: 512,
-            height: 1,
-            data,
-            minFilter: gl.LINEAR,
-            magFilter: gl.LINEAR,
-            wrap: gl.CLAMP_TO_EDGE,
-            internalFormat: gl.R32F,
-            format: gl.RED,
-            type: gl.FLOAT,
-          });
-        }
-      }
-
-      if (!this.spectrumLUT) {
-        const data = physicsBridge.getSpectrumLUT(512, 1, 100000.0);
-        if (data) {
-          this.spectrumLUT = createTextureFromData(gl, {
-            width: 512,
-            height: 1,
-            data,
-            minFilter: gl.LINEAR,
-            magFilter: gl.LINEAR,
-            wrap: gl.CLAMP_TO_EDGE,
-            internalFormat: gl.RGBA32F,
-            format: gl.RGBA,
-            type: gl.FLOAT,
-          });
-        }
-      }
-    } catch {
-      // Expected in worker mode where this.engine is null
-    }
+    const data = physicsBridge.getDiskLUT();
+    if (!gl || data === this.uploadedProfile) return;
+    if (this.diskLUT) gl.deleteTexture(this.diskLUT);
+    // R16F supports linear filtering without OES_texture_float_linear.
+    this.diskLUT = data
+      ? createTextureFromData(gl, {
+          width: data.length,
+          height: 1,
+          data,
+          wrap: gl.CLAMP_TO_EDGE,
+          internalFormat: gl.R16F,
+          format: gl.RED,
+        })
+      : null;
+    this.uploadedProfile = this.diskLUT ? data : null;
   }
 
   public cleanup() {
     if (this.shaderManager) this.shaderManager.clearCache();
     if (this.gl) {
       if (this.noiseTex) this.gl.deleteTexture(this.noiseTex);
-      if (this.blueNoiseTex) this.gl.deleteTexture(this.blueNoiseTex);
       if (this.diskLUT) this.gl.deleteTexture(this.diskLUT);
-      if (this.spectrumLUT) this.gl.deleteTexture(this.spectrumLUT);
       if (this.milkywayTex) {
         this.gl.deleteTexture(this.milkywayTex);
         this.milkywayTex = null;

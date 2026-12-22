@@ -48,9 +48,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     
     let mean = m1 / 9.0;
-    let std = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
-    let boxMin = mean - 2.0 * std;
-    let boxMax = mean + 2.0 * std;
+    let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
+    let boxMin = mean - 2.0 * sigma;
+    let boxMax = mean + 2.0 * sigma;
 
     // --- 2. Motion Reprojection ---
     // Reconstruct world ray for this pixel
@@ -76,7 +76,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     
     // Feedback factor: lower for movement, higher for stability
     // We can calculate 'disocclusion' based on depth or NDV, but for now 0.9 is safe.
-    let feedback = 0.92;
+    let feedback = select(0.75, 0.0, physics.frame_index == 0u || prevClip.w <= 0.0);
     let resolvedYCoCg = mix(center, history, feedback);
     
     textureStore(output, pos, vec4<f32>(YCoCgToRGB(resolvedYCoCg), 1.0));

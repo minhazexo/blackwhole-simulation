@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { clampAndValidate } from "@/utils/validation";
 import type { MouseState, SimulationParams } from "@/types/simulation";
 import { physicsBridge } from "@/engine/physics-bridge";
@@ -32,12 +32,7 @@ export type {
 export { calculateInitialZoom } from "./camera/cinematic-sequences";
 
 /**
- * Custom hook for enhanced camera control interactions
- * Now featuring "Cinematic Engineering" Grade Orbit & Infall
- *
- * Thin composer: creates the shared rig refs, runs the animation loop
- * (dispatching to the pure sequence fns and the tour steppers), wires the
- * input + tour sub-hooks, and returns the exact historical object shape.
+ * Integrates manual and directed camera motion into one pose per frame.
  */
 export function useCamera(
   params: SimulationParams,
@@ -102,39 +97,8 @@ export function useCamera(
     [],
   );
 
-  // Coalesced zoom writer for per-frame cinematic steppers (fly-to, dwell
-  // breathing, dive, orbit). The steppers run every rAF; pushing each zoom
-  // straight to setParams re-rendered the full App 60x/sec during
-  // cinematics. Queued fns flush at most once per frame, in order, with a
-  // no-op guard so identical values skip React entirely. One-shot updates
-  // (start/stop/reset) keep using setParams directly.
-  const pendingZoomFns = useRef<Array<(z: number) => number>>([]);
-  const zoomFlushQueued = useRef(false);
-  const queueZoomSync = useCallback(
-    (fn: (z: number) => number) => {
-      pendingZoomFns.current.push(fn);
-      if (zoomFlushQueued.current) return;
-      zoomFlushQueued.current = true;
-      requestAnimationFrame(() => {
-        zoomFlushQueued.current = false;
-        const fns = pendingZoomFns.current;
-        pendingZoomFns.current = [];
-        if (fns.length === 0) return;
-        setParams((prev) => {
-          let z = prev.zoom;
-          for (const f of fns) z = f(z);
-          if (Math.abs(z - prev.zoom) < 1e-4) return prev;
-          return {
-            ...prev,
-            zoom: clampAndValidate(z, MIN_ZOOM, MAX_ZOOM, prev.zoom),
-          };
-        });
-      });
-    },
-    [setParams],
-  );
-
-  const tour = useCameraTour(rig, { setParams, setCameraState, queueZoomSync });
+  const tour = useCameraTour(rig, { setParams, setCameraState });
+  const { stepCinematic } = tour;
   const input = useCameraInput(rig, {
     setParams,
     setCameraState,
@@ -145,10 +109,10 @@ export function useCamera(
   useEffect(() => {
     let animationFrameId: number;
     let frameCount = 0;
-    // Cinematic/recovery motion is fast → sync every 2 frames (30Hz UI).
+    // The live camera bus carries all three coordinates at display rate.
     // Idle/interactive drift is slow → evaluate every 6 frames (10Hz) and
     // push only on real movement (see gate below).
-    const SYNC_INTERVAL_ACTIVE = 2;
+    const ACTIVE_UI_MS = 100;
     const SYNC_INTERVAL_IDLE = 6;
     // Radians of accumulated camera motion that justifies a React sync.
     // Auto-spin advances ~0.001 rad/frame, so idle pushes land roughly
@@ -164,51 +128,23 @@ export function useCamera(
       const now = performance.now();
 
       // Calculate delta time in seconds (max 0.1s to prevent huge jumps on lag)
-      const dt = Math.min((now - cine.lastTime) * 0.001, 0.1);
+      const elapsed = Math.max(0, (now - cine.lastTime) * 0.001);
+      const dt = Math.min(elapsed, 0.1);
       cine.lastTime = now;
       // Normalised 60Hz step count. The camera's momentum/damping constants
-      // (damping = 0.92, autoSpin = rad per 60Hz frame, drag velocities) were
+      // (damping = 0.92, drag velocities) were
       // authored per rendered frame; multiplying by this factor keeps the
       // same feel at 60fps while making the motion refresh-rate independent
       // (a 144Hz panel used to integrate 2.4x faster than a 60Hz one).
       const step = dt * 60;
 
-      // PAUSE GUARD: Skip all physics when simulation is paused
-      if (rig.paramsRef.current.paused) {
-        // Still schedule next frame so loop doesn't die
+      if (document.hidden) {
         animationFrameId = requestAnimationFrame(applyMomentum);
         return;
       }
-
-      if (cine.recovering) {
-        // --- RECOVERY PHASE: Smooth emergence back to pre-cinematic position ---
-        tour.stepRecovery(now);
-      } else if (cine.active && cine.mode) {
-        // --- CINEMATIC MODE: DIRECTOR'S CUT ---
-        const t = (now - cine.startTime) * 0.001;
-
-        if (cine.mode === "viewpoint" || cine.mode === "viewpoints-tour") {
-          // VIEWPOINT: FLY-TO-AND-DWELL (fly 4s, then characteristic dwell)
-          tour.stepViewpoint(now, dt);
-        } else if (cine.mode === "orbit") {
-          // ORBIT TOUR: "THE GRAND SURVEY" (4-act keyframes + organic feel)
-          tour.stepOrbit(now, dt, t);
-        } else if (cine.mode === "dive") {
-          // INFALL DIVE: "THE DESCENT INTO GARGANTUA" (3-act geodesic plunge)
-          tour.stepDive(now, dt);
-        }
-
-        // Apply Damping for user input during cinematic
-        const cinematicDamping = Math.pow(0.95, step);
-        state.thetaVelocity *= cinematicDamping;
-        state.phiVelocity *= cinematicDamping;
-
-        state.theta += state.thetaVelocity * step;
-        state.phi += state.phiVelocity * step;
-
-        state.phi = Math.max(0.001, state.phi);
-        state.phi = Math.min(state.phi, Math.PI);
-      } else {
+      if (cine.active || cine.recovering) {
+        stepCinematic(elapsed);
+      } else if (!rig.paramsRef.current.paused) {
         // --- INTERACTIVE MODE: USER CONTROL ---
         // Apply Drag Inertia / Momentum (per-60Hz-frame constants, scaled
         // by the actual elapsed step so the decay is wall-clock based).
@@ -220,14 +156,14 @@ export function useCamera(
         state.theta += state.thetaVelocity * step;
         state.phi += state.phiVelocity * step;
 
-        // Auto-Spin (rad per 60Hz frame -> rad per second via `step`)
+        // Cam Auto-Pan is specified in radians per second.
         const spinSpeed = rig.paramsRef.current.autoSpin ?? DEFAULT_AUTO_SPIN;
         if (
           !rig.isDragging.current &&
           rig.touchState.current.touches.length === 0 &&
           Math.abs(state.thetaVelocity) < 0.0001
         ) {
-          state.theta += spinSpeed * step;
+          state.theta += spinSpeed * dt;
         }
 
         // Constraints
@@ -248,20 +184,15 @@ export function useCamera(
       // makes camera motion smooth: the React sync below is gated to ~10Hz
       // idle, which would otherwise step the uniforms visibly (judder →
       // dizziness with auto-spin on).
-      pushLiveCamera(state.theta, state.phi);
+      pushLiveCamera(state.theta, state.phi, state.viewZoom);
 
-      // --- Sync to React State ---
-      // Gated push: cinematic/recovery sync at 30Hz for smooth uniforms;
-      // drag input syncs via coalesced events in useCameraInput (so the loop
-      // must NOT fast-path on isDragging — it would just duplicate those
-      // pushes); idle drift syncs only on real accumulated motion or
-      // heartbeat. Previously this pushed unconditionally every 2 frames,
-      // re-rendering the entire App (ControlPanel, Telemetry, …) 30x/sec
-      // even when the camera was effectively static.
+      // Only the live readouts need periodic React updates.
       const fastPath = cine.active || cine.recovering;
       frameCount++;
       if (
-        frameCount >= (fastPath ? SYNC_INTERVAL_ACTIVE : SYNC_INTERVAL_IDLE)
+        fastPath
+          ? now - rig.lastSynced.current.time >= ACTIVE_UI_MS
+          : frameCount >= SYNC_INTERVAL_IDLE
       ) {
         frameCount = 0;
         // Shortest wrapped distance for theta (mod 2π).
@@ -272,7 +203,8 @@ export function useCamera(
         const heartbeat = now - rig.lastSynced.current.time > SYNC_HEARTBEAT_MS;
 
         if (
-          fastPath ||
+          cine.recovering ||
+          (cine.active && !cine.tourPaused) ||
           dTheta > SYNC_EPSILON_RAD ||
           dPhi > SYNC_EPSILON_RAD ||
           heartbeat
@@ -284,9 +216,8 @@ export function useCamera(
           };
           setCameraState({ ...state }); // Clone to trigger re-render
 
-          // Zoom sync to Params (Interactive Mode Only)
-          // In Cinematic mode, zoom is handled explicitly inside the block above
-          if (!cine.active && Math.abs(state.zoomVelocity) > 0.0001) {
+          // Only manual zoom changes are persisted.
+          if (!fastPath && Math.abs(state.zoomVelocity) > 0.0001) {
             setParams((prev) => ({
               ...prev,
               zoom: clampAndValidate(
@@ -305,7 +236,7 @@ export function useCamera(
 
     animationFrameId = requestAnimationFrame(applyMomentum);
     return () => cancelAnimationFrame(animationFrameId);
-  }, [setParams]); // No other dependencies needed!
+  }, [rig, setParams, stepCinematic]);
 
   return {
     mouse,
@@ -325,6 +256,8 @@ export function useCamera(
     prevViewpoint: tour.prevViewpoint,
     toggleTourPause: tour.toggleTourPause,
     tourPaused: tour.tourPaused,
+    goToTourIndex: tour.goToTourIndex,
+    reducedMotion: tour.reducedMotion,
     stopCinematic: tour.stopCinematic,
     resetCamera: tour.resetCamera,
     isCinematic: tour.isCinematic,

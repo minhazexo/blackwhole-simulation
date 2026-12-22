@@ -2,7 +2,7 @@
 
 import React, { useMemo } from "react";
 import * as THREE from "three";
-import { horizonRadius } from "@/physics/kerr";
+import { horizonRadius, frameDraggingOmega } from "@/physics/kerr";
 
 interface FrameDragFieldProps {
   mass: number;
@@ -46,27 +46,9 @@ export function FrameDragField({
   const arrowObjects = useMemo(() => {
     const M = mass;
     const a = spin * M;
-    const a2 = a * a;
     const rh = horizonRadius(M, spin);
-
     if (Math.abs(spin) < 0.01) return [];
-
-    // Kerr metric functions
-    const Delta = (r: number) => r * r - 2 * M * r + a2;
-
-    /**
-     * FROM frame_drag.rs: frame_dragging_omega()
-     * omega = 2Mar / [(r^2+a^2)^2 - a^2 * Delta * sin^2(theta)]
-     *
-     * Full theta-dependent formula from the Rust physics engine.
-     */
-    const frameDragOmega = (r: number, theta: number): number => {
-      const sin2T = Math.sin(theta) ** 2;
-      const r2pa2 = r * r + a2;
-      const den = r2pa2 * r2pa2 - a2 * Delta(r) * sin2T;
-      return Math.abs(den) > 1e-15 ? (2 * M * a * r) / den : 0;
-    };
-
+    const omegaH = Math.abs(a) / (2 * M * rh);
     const result: THREE.ArrowHelper[] = [];
 
     // FROM frame_drag.rs::frame_drag_field():
@@ -88,7 +70,7 @@ export function FrameDragField({
         const cosT = Math.cos(theta);
 
         // Compute omega at this (r, theta) using the full formula
-        const omega = frameDragOmega(r, theta);
+        const omega = frameDraggingOmega(M, spin, r, sinT * sinT);
 
         for (let j = 0; j < nAngular; j++) {
           const phi = (j / nAngular) * Math.PI * 2;
@@ -112,7 +94,6 @@ export function FrameDragField({
 
           // Color: blue (weak) -> red (strong)
           // Normalize by horizon angular velocity
-          const omegaH = Math.abs(spin) > 0.01 ? a / (2 * M * rh) : 0.5;
           const strength = Math.min(1, Math.abs(omega) / omegaH);
           const color = new THREE.Color().setHSL(
             0.65 - strength * 0.65,

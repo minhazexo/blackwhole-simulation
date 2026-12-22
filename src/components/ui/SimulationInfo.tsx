@@ -1,4 +1,5 @@
 import React, { memo } from "react";
+import { BookOpen, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface SimulationInfoProps {
@@ -28,9 +29,6 @@ export const SimulationInfo = memo(function SimulationInfo({
             animate={{
               opacity: 1,
               x: 0,
-              width: isExpanded
-                ? "min(420px, calc(50vw - 2rem))"
-                : "min(280px, calc(100vw - 2rem))", // 280px default, constrained on mobile
             }}
             exit={{ opacity: 0, x: -20 }}
             transition={{
@@ -38,10 +36,10 @@ export const SimulationInfo = memo(function SimulationInfo({
               stiffness: 250,
               damping: 30,
             }}
-            className={`fixed bottom-6 left-4 z-50 pointer-events-auto overflow-hidden shadow-2xl border border-white/10 max-w-[calc(50vw-2rem)] ${
+            className={`fixed bottom-6 left-4 z-50 pointer-events-auto overflow-hidden shadow-2xl border border-white/10 guide-toggle ${
               isExpanded
                 ? "frosted-glass-apple rounded-[1.5rem]"
-                : "liquid-glass rounded-[1.25rem]"
+                : "rounded-full bg-black/70"
             }`}
           >
             <div className={`relative overflow-hidden group`}>
@@ -51,18 +49,23 @@ export const SimulationInfo = memo(function SimulationInfo({
               {/* Header / Summary Toggle */}
               <button
                 onClick={() => onToggleExpanded(!isExpanded)}
-                className="w-full px-6 py-2 flex items-center justify-between transition-colors outline-none h-10 group relative z-10"
+                aria-expanded={isExpanded}
+                aria-label={
+                  isExpanded ? "Close physics guide" : "Open physics guide"
+                }
+                className="min-w-11 w-full px-3 sm:px-4 gap-2 flex items-center justify-center text-[13px] h-11 relative z-10"
               >
-                <div className="flex items-center min-w-0">
-                  <h2 className="text-[10px] sm:text-[11px] font-extralight uppercase tracking-[0.2em] text-white leading-none text-glow truncate">
-                    Scientific Specifications
-                  </h2>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <span className="text-[7px] font-mono font-black text-white/70 uppercase tracking-[0.15em] bg-white/10 px-2.5 py-1 rounded-full border border-white/20 group-hover:text-white transition-colors whitespace-nowrap">
-                    {isExpanded ? "Close" : "Open"}
-                  </span>
-                </div>
+                {isExpanded ? (
+                  <>
+                    <span className="mr-auto pl-2">Physics guide</span>
+                    <X size={18} />
+                  </>
+                ) : (
+                  <>
+                    <BookOpen size={18} />
+                    <span className="hidden sm:block">Physics guide</span>
+                  </>
+                )}
               </button>
 
               {/* Expandable Content */}
@@ -76,9 +79,11 @@ export const SimulationInfo = memo(function SimulationInfo({
                   height: { type: "spring", stiffness: 200, damping: 25 },
                   opacity: { duration: 0.2 },
                 }}
+                aria-hidden={!isExpanded}
+                inert={!isExpanded}
                 className="overflow-hidden relative z-10"
               >
-                <div className="px-6 pb-8 pt-2 space-y-6 h-auto max-h-[65vh] sm:max-h-[80vh] overflow-y-auto custom-scrollbar">
+                <div className="px-6 pb-8 pt-2 space-y-6 h-auto max-h-[min(72dvh,calc(100dvh-120px))] overflow-y-auto custom-scrollbar">
                   {/* 1. Spacetime Topology */}
                   <section>
                     <h3 className="text-[10px] font-extralight text-white uppercase tracking-[0.2em] mb-4 flex items-center gap-3">
@@ -87,18 +92,11 @@ export const SimulationInfo = memo(function SimulationInfo({
                     </h3>
                     <div className="space-y-3 px-4">
                       <p className="text-[12px] leading-relaxed text-white/90 font-light">
-                        The engine solves for the geometry of a rotating
-                        uncharged mass using both{" "}
-                        <strong className="text-white">Boyer-Lindquist</strong>{" "}
-                        and <strong className="text-white">Kerr-Schild</strong>{" "}
-                        coordinates (ensuring horizon regularity). Spacetime
-                        curvature is defined by the exact metric tensor{" "}
-                        <i>
-                          g<sub>μν</sub>
-                        </i>
-                        , where the singularity&apos;s rotation induces the{" "}
-                        <strong className="text-white">Lense-Thirring</strong>{" "}
-                        effect (Frame-Dragging).
+                        The WebGL camera traces light through the Kerr spacetime
+                        of an uncharged rotating black hole. The spin is a* =
+                        a/M. The disk orbits in a fixed direction, so a negative
+                        spin makes the gas retrograde. One M of distance equals
+                        GM/c², half a Schwarzschild radius.
                       </p>
                       <div className="p-3 bg-white/[0.05] rounded-lg border border-white/10 font-mono text-[9px] text-white/90 text-center">
                         Δ = r² - 2Mr + a² | Σ = r² + a²cos²θ
@@ -135,9 +133,10 @@ export const SimulationInfo = memo(function SimulationInfo({
                           Photon Sphere
                         </h4>
                         <p className="text-[11px] leading-relaxed text-white/90 font-light">
-                          Critical orbits at 1.5M to 3M. Prograde photons can
-                          orbit closer to the horizon than retrograde ones due
-                          to rotational dragging.
+                          A nonrotating hole has a photon sphere at 3 M. With
+                          spin, equatorial photon orbits range from 1 M to 4 M
+                          in the extreme limit. Light orbiting with the spin can
+                          pass closer to the horizon.
                         </p>
                       </div>
                       <div className="space-y-3 sm:col-span-2">
@@ -145,11 +144,11 @@ export const SimulationInfo = memo(function SimulationInfo({
                           Bardeen Critical Curve
                         </h4>
                         <p className="text-[11px] leading-relaxed text-white/90 font-light">
-                          The exact boundary of the black hole shadow (the
-                          &quot;D-shape&quot; anomaly) is computed using the
-                          parametric critical impact parameters (<i>ξ</i>,{" "}
-                          <i>η</i>) for a rotating black hole, establishing the
-                          precise horizon silhouette against the accretion flow.
+                          The optional guide marks the boundary between captured
+                          and escaping rays. For a nonrotating hole the horizon
+                          is at 2 M, yet the shadow has an impact radius of
+                          about 5.20 M for a distant observer. Foreground gas
+                          can shine across this boundary.
                         </p>
                       </div>
                     </div>
@@ -163,20 +162,27 @@ export const SimulationInfo = memo(function SimulationInfo({
                     </h3>
                     <div className="space-y-3 px-4">
                       <p className="text-[12px] leading-relaxed text-white/90 font-light">
-                        The plasma disk follows the{" "}
-                        <strong className="text-white">Novikov-Thorne</strong>{" "}
-                        model. Spectral radiance is governed by the Redshift
-                        Factor <i>g</i>, which blue-shifts prograde matter and
-                        red-shifts retrograde matter.
+                        The Novikov–Thorne disk loses heat toward its inner
+                        edge, where the model assumes zero torque. Orbital
+                        motion shifts the approaching side toward blue and the
+                        receding side toward red. Gravity also shifts the light.
+                        The combined frequency ratio g changes the observed
+                        bolometric intensity.
+                      </p>
+                      <p className="text-[12px] leading-relaxed text-white/90 font-light">
+                        Light that loops around the hole arrives later. Turn on
+                        the orbiting hot spot in Physics, pause, and switch
+                        light travel time off and on. Watch where the patch
+                        appears along the disk and its lensed arcs.
                       </p>
                       <div className="p-4 bg-white/[0.05] rounded-2xl border border-white/10 font-mono text-[10px] text-white/90 text-center">
                         I<sub>obs</sub> = I<sub>emit</sub> · g⁴ (Relativistic
                         Beaming)
                       </div>
                       <p className="text-[11px] leading-relaxed text-white/70 font-light italic">
-                        Thermal emission is integrated through the volume using
-                        the Radiative Transfer Equation (RTE), accounting for
-                        optical depth, limb darkening, and self-absorption.
+                        The disk color uses an approximate blackbody spectrum.
+                        We choose a visible temperature scale so you can see the
+                        shifts. A hot stellar-mass disk can peak in X-rays.
                       </p>
                     </div>
                   </section>
@@ -190,24 +196,23 @@ export const SimulationInfo = memo(function SimulationInfo({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 px-4">
                       <div className="space-y-3">
                         <h4 className="text-[9px] font-extralight text-white uppercase tracking-widest border-b border-white/10 pb-1 inline-block">
-                          Curvature-Adaptive Stepping
+                          Tracing light backward
                         </h4>
                         <p className="text-[11px] leading-relaxed text-white/90 font-light">
-                          Integration step size <i>dt</i> scales dynamically
-                          with local spacetime curvature (<i>M / r³</i>). Rays
-                          take massive steps in flat space and micro-steps at
-                          the horizon, preventing warp divergence.
+                          The shader follows each light path in inverse radius
+                          and angle. It stops at the horizon, at infinity, when
+                          the gas blocks the view, or when it reaches the
+                          selected step budget.
                         </p>
                       </div>
                       <div className="space-y-3">
                         <h4 className="text-[9px] font-extralight text-white uppercase tracking-widest border-b border-white/10 pb-1 inline-block">
-                          Blue Noise Dithering
+                          Subpixel sampling
                         </h4>
                         <p className="text-[11px] leading-relaxed text-white/90 font-light">
-                          Low-discrepancy blue noise is applied to the camera
-                          projection matrix. When accumulated over time via TAA,
-                          it converts sharp ray-marching banding artifacts into
-                          imperceptible high-frequency film grain.
+                          Fine rings can fall between pixels. On hardware WebGL
+                          a steady camera samples slightly different positions
+                          in successive frames to smooth these edges.
                         </p>
                       </div>
                     </div>
@@ -223,15 +228,15 @@ export const SimulationInfo = memo(function SimulationInfo({
                       {[
                         {
                           l: "Rust Kernel (CPU)",
-                          v: "Adaptive RKF45 (Cash-Karp)",
+                          v: "Disk flux and shadow guide",
                         },
                         {
                           l: "GPU Shader",
-                          v: "Velocity-Verlet (Symplectic 2nd-Order)",
+                          v: "Fourth-order Runge–Kutta–Nyström",
                         },
                         {
                           l: "Memory Model",
-                          v: "Zero-Copy SharedArrayBuffer v2",
+                          v: "Shared telemetry and a disk profile",
                         },
                         {
                           l: "Anti-Aliasing",
@@ -241,11 +246,11 @@ export const SimulationInfo = memo(function SimulationInfo({
                         { l: "Redshift", v: "Gravitational + Doppler Shift" },
                         {
                           l: "Spectral Output",
-                          v: "1D LUT Thermal Basis Interpolation",
+                          v: "Approximate blackbody RGB",
                         },
                         {
-                          l: "Numerical Stability",
-                          v: "Periodic Hamiltonian Renormalization",
+                          l: "Disk temperature",
+                          v: "512 radial samples",
                         },
                       ].map((i, k) => (
                         <div key={k} className="space-y-1">
@@ -270,11 +275,11 @@ export const SimulationInfo = memo(function SimulationInfo({
                       <div className="p-3 bg-white/[0.05] rounded-lg border border-white/10">
                         <p className="text-[11px] leading-relaxed text-white/90 font-light">
                           <strong className="text-white block mb-1">
-                            Extended Kalman Filter (EKF)
+                            Software WebGL
                           </strong>
-                          The Rust kernel predicts camera trajectory fractions
-                          of a millisecond into the future to eliminate
-                          perceived input latency before offloading arrays.
+                          On a CPU, fewer pixels and a shorter ray budget keep
+                          the same light equations usable. Fine detail returns
+                          when the camera stops moving.
                         </p>
                       </div>
                       <div className="p-3 bg-white/[0.05] rounded-lg border border-white/10">
@@ -282,37 +287,31 @@ export const SimulationInfo = memo(function SimulationInfo({
                           <strong className="text-white block mb-1">
                             Dynamic Resolution Controller
                           </strong>
-                          Uses `EXT_disjoint_timer_query_webgl2` to monitor GPU
-                          pipeline latency frame-by-frame, downscaling
-                          resolution dynamically on hardware profiles like the
-                          Intel Iris Xe to guarantee 60+ FPS without logic
-                          truncation.
+                          With Auto-Tune enabled, the renderer can reduce
+                          resolution and ray steps when frames take too long.
+                          The achievable speed depends on your device.
                         </p>
                       </div>
                     </div>
                   </section>
 
-                  {/* 7. Relativistic Polarimetry */}
+                  {/* 7. Model limitations */}
                   <section>
                     <h3 className="text-[10px] font-extralight text-white uppercase tracking-[0.2em] mb-4 flex items-center gap-3">
                       <span className="w-1.5 h-1.5 rounded-full bg-white/60" />
-                      Vector Wave Transport
+                      How to read the image
                     </h3>
                     <div className="space-y-3 px-4">
                       <p className="text-[12px] leading-relaxed text-white/90 font-light">
-                        Light acts as a vector wave. We solve the transport of
-                        the
-                        <strong className="text-white">
-                          {" "}
-                          Stokes Parameters
-                        </strong>{" "}
-                        (I, Q, U, V) to visualize the polarization vector
-                        rotation within the twisted spacetime.
+                        A lensing strength of 1 uses the physical Kerr model.
+                        Overlapping bands of gas orbit at different speeds. The
+                        turbulence and hot spot are illustrative. The optional
+                        jets, glow and bloom are visual effects. The redshift
+                        heatmap shows a static gravitational potential estimate
+                        along each path. The HUD gives the clock rate and
+                        redshift to infinity for a locally nonrotating observer
+                        and light with zero axial angular momentum.
                       </p>
-                      <div className="p-3 bg-white/[0.05] rounded-lg border border-white/10 font-mono text-[9px] text-white/90 text-center">
-                        χ&apos; = χ + Δφ<sub>Faraday</sub> (Gravitational
-                        Rotation)
-                      </div>
                     </div>
                   </section>
 
@@ -368,12 +367,12 @@ export const SimulationInfo = memo(function SimulationInfo({
                         Accretion Disks
                       </p>
                       <p className="text-[9px] font-mono leading-tight">
-                        [4] Cash, J. R. & Karp, A. H. (1990): Adaptive
-                        Runge-Kutta Methods
+                        [4] Page & Thorne (1974), Disk-Accretion onto a Black
+                        Hole
                       </p>
                       <p className="text-[9px] font-mono leading-tight">
-                        [5] Gralla, Lupsasca & Marolf (2020): Observational
-                        Appearance of Black Holes
+                        [5] Gralla, Holz & Wald (2019), Black Hole Shadows,
+                        Photon Rings, and Lensing Rings
                       </p>
                     </div>
                   </section>

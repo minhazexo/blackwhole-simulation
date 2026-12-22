@@ -9,7 +9,14 @@
  * is not available, the tests are skipped via vitest's built-in `skip()`.
  */
 
+// @vitest-environment node
 import { describe, it, expect, beforeAll } from "vitest";
+import {
+  frameDraggingOmega,
+  horizonRadius,
+  iscoRadius,
+  photonSphere,
+} from "@/physics/kerr";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -17,6 +24,7 @@ import * as path from "path";
 // Lazy WASM loader — entire suite skips if the .wasm binary is absent.
 // ---------------------------------------------------------------------------
 interface PhysicsEngine {
+  compute_frame_drag_omega(r: number, theta: number): number;
   compute_horizon(): number;
   compute_isco(): number;
   compute_photon_sphere(): number;
@@ -25,8 +33,17 @@ interface PhysicsEngine {
   compute_disk_flux(r: number): number;
   compute_g_factor(r: number, lambda: number): number;
   generate_disk_lut(): Float32Array;
-  generate_spectrum_lut(width: number, height: number, maxTemp: number): Float32Array;
-  generate_embedding_mesh(rMin: number, rMax: number, nRadial: number, nAngular: number): Float32Array;
+  generate_spectrum_lut(
+    width: number,
+    height: number,
+    maxTemp: number,
+  ): Float32Array;
+  generate_embedding_mesh(
+    rMin: number,
+    rMax: number,
+    nRadial: number,
+    nAngular: number,
+  ): Float32Array;
   generate_ergosphere_mesh(nPolar: number, nAzimuthal: number): Float32Array;
   compute_shadow_curve(thetaObs: number, nPoints: number): Float32Array;
   update_params(mass: number, spin: number): void;
@@ -38,21 +55,15 @@ interface PhysicsEngine {
 let PhysicsEngineCtor: any = null;
 
 beforeAll(async () => {
-  const wasmPath = path.resolve(__dirname, "../../../public/wasm/blackhole_physics.js");
-  if (!fs.existsSync(wasmPath)) {
-    return; // skip — WASM not built
-  }
-
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const wasmModuleWrap: any = await import("blackhole-physics");
-    await wasmModuleWrap.default(); // instantiate WASM
-    PhysicsEngineCtor = wasmModuleWrap.PhysicsEngine;
-  } catch (err) {
-    // WASM failed to load — tests will skip
-    // eslint-disable-next-line no-console
-    console.warn("[wasm-integration] WASM load failed:", err);
-  }
+  const wasmPath = path.resolve(
+    __dirname,
+    "../../../public/wasm/blackhole_physics_bg.wasm",
+  );
+  if (!fs.existsSync(wasmPath)) return;
+  // Node cannot fetch a file: URL. Pass bytes explicitly and fail on a broken build.
+  const wasm = await import("blackhole-physics");
+  await wasm.default({ module_or_path: fs.readFileSync(wasmPath) });
+  PhysicsEngineCtor = wasm.PhysicsEngine;
 });
 
 function makeEngine(mass: number, spin: number): PhysicsEngine | null {
@@ -88,7 +99,10 @@ describe("WASM PhysicsEngine — Event Horizon", () => {
     if (!engine1) return skip();
     const engine2 = makeEngine(2.0, 0.5);
     if (!engine2) return skip();
-    expect(engine2.compute_horizon() / engine1.compute_horizon()).toBeCloseTo(2.0, TIGHT);
+    expect(engine2.compute_horizon() / engine1.compute_horizon()).toBeCloseTo(
+      2.0,
+      TIGHT,
+    );
   });
 });
 
@@ -136,7 +150,9 @@ describe("WASM PhysicsEngine — Photon Sphere", () => {
     expect(engine.compute_photon_sphere()).toBeCloseTo(3.0, TIGHT);
   });
 
-  it("photon sphere is between horizon and ISCO for moderate spin", async ({ skip }) => {
+  it("photon sphere is between horizon and ISCO for moderate spin", async ({
+    skip,
+  }) => {
     const engine = makeEngine(1.0, 0.5);
     if (!engine) return skip();
     const rh = engine.compute_horizon();
@@ -148,7 +164,9 @@ describe("WASM PhysicsEngine — Photon Sphere", () => {
 });
 
 describe("WASM PhysicsEngine — Time Dilation", () => {
-  it("dilation near horizon is large (dt_coord/dt_proper convention)", async ({ skip }) => {
+  it("dilation near horizon is large (dt_coord/dt_proper convention)", async ({
+    skip,
+  }) => {
     const engine = makeEngine(1.0, 0.0);
     if (!engine) return skip();
     // Engine returns dt_coord/dt_proper = 1/sqrt(-g_tt) >= 1 outside the
@@ -165,7 +183,9 @@ describe("WASM PhysicsEngine — Time Dilation", () => {
     expect(engine.compute_dilation(1e6)).toBeCloseTo(1.0, 3);
   });
 
-  it("dilation decreases monotonically with radius (→ 1 at infinity)", async ({ skip }) => {
+  it("dilation decreases monotonically with radius (→ 1 at infinity)", async ({
+    skip,
+  }) => {
     const engine = makeEngine(1.0, 0.5);
     if (!engine) return skip();
     const radii = [2.5, 3.0, 4.0, 6.0, 10.0, 50.0, 100.0];
@@ -202,21 +222,44 @@ describe("WASM PhysicsEngine — Parameter Updates", () => {
 });
 
 describe("WASM PhysicsEngine — LUTs and Meshes", () => {
-  it("generate_disk_lut returns non-empty array", async ({ skip }) => {
-    const engine = makeEngine(1.0, 0.5);
+  it("supplies 512 normalized radial temperatures for either spin direction", async ({
+    skip,
+  }) => {
+    const engine = makeEngine(1.0, 0.8);
     if (!engine) return skip();
-    expect(engine.generate_disk_lut().length).toBeGreaterThan(0);
+    const prograde = engine.generate_disk_lut();
+    expect(engine.compute_isco()).toBeCloseTo(2.90664, 4);
+    engine.update_params(1.0, -0.8);
+    expect(engine.compute_isco()).toBeCloseTo(8.43176, 4);
+    const retrograde = engine.generate_disk_lut();
+    for (const profile of [prograde, retrograde]) {
+      expect(profile).toHaveLength(512);
+      expect(profile[0]).toBe(0);
+      expect(Math.max(...profile)).toBeCloseTo(1, 6);
+      expect(
+        profile.every((value) => Number.isFinite(value) && value >= 0),
+      ).toBe(true);
+    }
+    expect(prograde[511]).toBeLessThan(retrograde[511] ?? 0);
+    engine.update_params(7.0, -0.8);
+    const scaled = engine.generate_disk_lut();
+    expect(scaled[256]).toBeCloseTo(retrograde[256] ?? 0, 5);
   });
 
-  it("generate_embedding_mesh returns expected vertex count", async ({ skip }) => {
+  it("generate_embedding_mesh returns expected vertex count", async ({
+    skip,
+  }) => {
     const engine = makeEngine(1.0, 0.5);
     if (!engine) return skip();
-    const nRadial = 16, nAngular = 32;
+    const nRadial = 16,
+      nAngular = 32;
     const mesh = engine.generate_embedding_mesh(2.1, 50.0, nRadial, nAngular);
     expect(mesh.length).toBe(nRadial * nAngular * 3);
   });
 
-  it("generate_ergosphere_mesh returns data for spinning BH", async ({ skip }) => {
+  it("generate_ergosphere_mesh returns data for spinning BH", async ({
+    skip,
+  }) => {
     const engine = makeEngine(1.0, 0.9);
     if (!engine) return skip();
     expect(engine.generate_ergosphere_mesh(16, 32).length).toBeGreaterThan(0);
@@ -252,4 +295,49 @@ describe("WASM PhysicsEngine — Disk Physics", () => {
     expect(g).toBeGreaterThan(0);
     expect(g).toBeLessThan(3.0);
   });
+});
+
+describe("Kerr readouts match Rust/WASM", () => {
+  for (const spin of [-0.99, -0.8, 0, 0.8, 0.99]) {
+    it(`agrees on signed drag and orbital radii at spin ${spin}`, ({
+      skip,
+    }) => {
+      const kernel = makeEngine(1, spin);
+      if (!kernel) return skip();
+      for (const mass of [0.1, 1, 10]) {
+        kernel.update_params(mass, spin);
+        expect(kernel.compute_horizon()).toBeCloseTo(
+          horizonRadius(mass, spin),
+          9,
+        );
+        expect(kernel.compute_isco()).toBeCloseTo(
+          iscoRadius(mass, spin, spin >= 0),
+          9,
+        );
+        expect(kernel.compute_photon_sphere()).toBeCloseTo(
+          photonSphere(mass, spin),
+          9,
+        );
+        for (const r of [
+          1.01 * kernel.compute_horizon(),
+          3 * mass,
+          52 * mass,
+        ]) {
+          for (const theta of [0.15, 0.7, Math.PI / 2, 2.8]) {
+            const omega = frameDraggingOmega(
+              mass,
+              spin,
+              r,
+              Math.sin(theta) ** 2,
+            );
+            expect(Math.sign(omega)).toBe(Math.sign(spin));
+            expect(omega).toBeCloseTo(
+              kernel.compute_frame_drag_omega(r, theta),
+              10,
+            );
+          }
+        }
+      }
+    });
+  }
 });

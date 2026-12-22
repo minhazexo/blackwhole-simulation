@@ -30,6 +30,7 @@ interface UseKeyboardOptions {
   stopCinematic?: () => void;
   /** True while the viewpoints tour is playing (Space pauses it instead of the sim). */
   isTourActive?: boolean;
+  isCinematic?: boolean;
   onTourNext?: () => void;
   onTourPrev?: () => void;
   onToggleTourPause?: () => void;
@@ -44,6 +45,7 @@ export function useKeyboard({
   onScreenshot,
   stopCinematic,
   isTourActive,
+  isCinematic,
   onTourNext,
   onTourPrev,
   onToggleTourPause,
@@ -54,6 +56,27 @@ export function useKeyboard({
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
+      if (
+        e.defaultPrevented ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      if (isCinematic) {
+        // Do not send manual camera or preset commands to a running shot.
+        if (e.key === "Escape") stopCinematic?.();
+        else if (e.key === " " && !e.repeat) onToggleTourPause?.();
+        else if (isTourActive && (e.key === "ArrowLeft" || e.key === "["))
+          onTourPrev?.();
+        else if (isTourActive && (e.key === "ArrowRight" || e.key === "]"))
+          onTourNext?.();
+        else return;
+        e.preventDefault();
+        return;
+      }
+      if (tag === "BUTTON" && e.key === " ") return;
       const ORBIT_STEP = 0.05; // Normalized mouse movement per keypress
       // Zoom step proportional to current distance: 10% of current zoom.
       // This keeps keyboard zoom feeling consistent across the 0.5–500 range.
@@ -181,6 +204,7 @@ export function useKeyboard({
       onScreenshot,
       stopCinematic,
       isTourActive,
+      isCinematic,
       onTourNext,
       onTourPrev,
       onToggleTourPause,

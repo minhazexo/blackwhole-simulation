@@ -9,7 +9,7 @@
 //!
 //! - Bardeen, J. M. (1973). "Timelike and null geodesics in the Kerr metric"
 //! - Chandrasekhar, S. (1983). "The Mathematical Theory of Black Holes"
-//! - Gralla, Lupsasca & Marolf (2020). "Observational appearance of black holes"
+//! - Gralla, Holz & Wald (2019). "Black Hole Shadows, Photon Rings, and Lensing Rings"
 
 use crate::metric::{Kerr, Metric};
 
@@ -72,7 +72,7 @@ fn critical_params(r: f64, m: f64, a: f64) -> CriticalOrbitParams {
 /// # Arguments
 /// - `bh` -- Kerr black hole
 /// - `theta_obs` -- Observer inclination angle (0 = pole, pi/2 = equator)
-/// - `n_points` -- Number of points on the shadow boundary
+/// - `n_points` -- Samples per branch (total samples for zero spin)
 ///
 /// # Returns
 /// Vec of (alpha, beta) pairs in the observer's sky coordinates.
@@ -97,53 +97,40 @@ pub fn bardeen_shadow(bh: &Kerr, theta_obs: f64, n_points: usize) -> Vec<(f64, f
             .collect();
     }
 
-    if sin_obs.abs() < 1e-10 {
-        // On-axis observer: shadow is a circle
-        let r_ph = bh.photon_sphere();
-        let params = critical_params(r_ph, m, a);
-        let radius = (params.eta + a * a).max(0.0).sqrt();
-        // Use 2 * n_points to match the off-axis density
+    // xi is monotone across the spherical photon orbits. Bracket its
+    // zero first, so a narrow polar interval cannot fall between samples.
+    let a_star = a / m;
+    let r_ph_pro = 2.0 * m * (1.0 + ((2.0 / 3.0) * (-a_star.abs()).acos()).cos());
+    let r_ph_retro = 2.0 * m * (1.0 + ((2.0 / 3.0) * a_star.abs().acos()).cos());
+    let bisect = |mut left: f64, mut right: f64, on_left: &dyn Fn(f64) -> bool| {
+        for _ in 0..48 {
+            let mid = 0.5 * (left + right);
+            if on_left(mid) {
+                left = mid;
+            } else {
+                right = mid;
+            }
+        }
+        0.5 * (left + right)
+    };
+    let polar = bisect(r_ph_pro, r_ph_retro, &|r| {
+        critical_params(r, m, a).xi * a > 0.0
+    });
+    if sin_obs.abs() < 1e-6 {
+        let radius = (critical_params(polar, m, a).eta + a * a).sqrt();
         return (0..2 * n_points)
             .map(|i| {
-                let phi = 2.0 * std::f64::consts::PI * i as f64 / (2.0 * n_points as f64);
+                let phi = std::f64::consts::PI * i as f64 / n_points as f64;
                 (radius * phi.cos(), radius * phi.sin())
             })
             .collect();
     }
-
-    // Photon orbit radius range
-    let a_star = a / m;
-    let r_ph_pro = 2.0 * m * (1.0 + ((2.0 / 3.0) * (-a_star.abs()).acos()).cos());
-    let r_ph_retro = 2.0 * m * (1.0 + ((2.0 / 3.0) * a_star.abs().acos()).cos());
-
-    // Find the exact interval [r_min, r_max] where beta^2 >= 0 for this specific observer inclination
-    let mut r_min = r_ph_pro;
-    let mut r_max = r_ph_retro;
-    let steps = 1000;
-
-    for i in 0..=steps {
-        let t = i as f64 / steps as f64;
-        let r = r_ph_pro + t * (r_ph_retro - r_ph_pro);
-        let params = critical_params(r, m, a);
-        let beta_sq = params.eta + a * a * cos_obs * cos_obs
-            - params.xi * params.xi * cos_obs * cos_obs / (sin_obs * sin_obs);
-        if beta_sq >= 0.0 {
-            r_min = r;
-            break;
-        }
-    }
-
-    for i in (0..=steps).rev() {
-        let t = i as f64 / steps as f64;
-        let r = r_ph_pro + t * (r_ph_retro - r_ph_pro);
-        let params = critical_params(r, m, a);
-        let beta_sq = params.eta + a * a * cos_obs * cos_obs
-            - params.xi * params.xi * cos_obs * cos_obs / (sin_obs * sin_obs);
-        if beta_sq >= 0.0 {
-            r_max = r;
-            break;
-        }
-    }
+    let visible = |r| {
+        let p = critical_params(r, m, a);
+        p.eta + cos_obs * cos_obs * (a * a - (p.xi / sin_obs).powi(2)) >= 0.0
+    };
+    let r_min = bisect(r_ph_pro, polar, &|r| !visible(r));
+    let r_max = bisect(polar, r_ph_retro, &visible);
 
     let mut points = Vec::with_capacity(2 * n_points);
 
@@ -155,7 +142,7 @@ pub fn bardeen_shadow(bh: &Kerr, theta_obs: f64, n_points: usize) -> Vec<(f64, f
         let r = r_min + t * (r_max - r_min);
 
         let params = critical_params(r, m, a);
-        let alpha = a * sin_obs - params.xi / sin_obs;
+        let alpha = -params.xi / sin_obs;
         let beta_sq = params.eta + a * a * cos_obs * cos_obs
             - params.xi * params.xi * cos_obs * cos_obs / (sin_obs * sin_obs);
 
@@ -171,7 +158,7 @@ pub fn bardeen_shadow(bh: &Kerr, theta_obs: f64, n_points: usize) -> Vec<(f64, f
         let r = r_min + t * (r_max - r_min);
 
         let params = critical_params(r, m, a);
-        let alpha = a * sin_obs - params.xi / sin_obs;
+        let alpha = -params.xi / sin_obs;
         let beta_sq = params.eta + a * a * cos_obs * cos_obs
             - params.xi * params.xi * cos_obs * cos_obs / (sin_obs * sin_obs);
 
@@ -296,6 +283,19 @@ mod tests {
     }
 
     #[test]
+    fn bardeen_equatorial_extrema_and_polar_limit() {
+        let bh = Kerr::new(1.0, 0.9);
+        let equator = bardeen_shadow(&bh, std::f64::consts::FRAC_PI_2, 28);
+        assert!((equator[0].0 + 2.84442).abs() < 0.0001);
+        assert!((equator[27].0 - 6.83232).abs() < 0.0001);
+        let pole = bardeen_shadow(&bh, 0.0, 28);
+        let near = bardeen_shadow(&bh, 0.0001, 28);
+        for (x, y) in near {
+            assert!((x.hypot(y) - pole[0].0).abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn test_shadow_shrinks_with_spin() {
         let bh0 = Kerr::new(1.0, 0.0);
         let bh9 = Kerr::new(1.0, 0.9);
@@ -304,10 +304,10 @@ mod tests {
         let shadow9 = bardeen_shadow(&bh9, std::f64::consts::FRAC_PI_2, 100);
 
         // Compute average "size" of each shadow
-        let avg_r0: f64 = shadow0.iter().map(|p| p.0.hypot(p.1)).sum::<f64>()
-            / shadow0.len() as f64;
-        let avg_r9: f64 = shadow9.iter().map(|p| p.0.hypot(p.1)).sum::<f64>()
-            / shadow9.len() as f64;
+        let avg_r0: f64 =
+            shadow0.iter().map(|p| p.0.hypot(p.1)).sum::<f64>() / shadow0.len() as f64;
+        let avg_r9: f64 =
+            shadow9.iter().map(|p| p.0.hypot(p.1)).sum::<f64>() / shadow9.len() as f64;
 
         assert!(
             avg_r9 < avg_r0,

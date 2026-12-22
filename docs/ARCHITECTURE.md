@@ -1,198 +1,56 @@
-# System Architecture & Engineering Specifications
+# Simulation architecture
 
-This document outlines the high-performance rendering pipeline, mathematical foundations, and software architecture of the relativistic black hole simulation. It reflects the **Hybrid Rust/WebGL 2.0 Architecture** and the project's long-term roadmap for predictive rendering.
+The React page owns controls and renderer selection. The Rust worker computes the disk profile and geometric readouts. GPU shaders compute the image. See [the physics guide](./PHYSICS.md) for the equations, assumptions and validation commands.
 
----
-
-## 1. Execution Pipeline
-
-The rendering engine operates on a **Zero-Copy Reactive Data Pipeline**, utilizing a strict separation of concerns between high-level orchestration (TypeScript), the physics kernel (Rust/WASM), and the massively parallel rendering engine (WebGL 2.0 / WebGPU Alpha).
-
-The system employs a **Hybrid Integrator Strategy**: High-precision adaptive math in the Rust kernel and high-throughput symplectic integration on the GPU.
+## From controls to pixels
 
 ```mermaid
-graph TD
-    %% Global Styles for Professional Light Theme
-    classDef input fill:#e0f7fa,stroke:#006064,stroke-width:2px,color:#004d40
-    classDef orchestration fill:#fff3e0,stroke:#e65100,stroke-width:2px,color:#be5c00
-    classDef kernel fill:#f3e5f5,stroke:#4a148c,stroke-width:2px,color:#4a148c
-    classDef compute fill:#e3f2fd,stroke:#0d47a1,stroke-width:2px,color:#0d47a1
-    classDef memory fill:#fbe9e7,stroke:#bf360c,stroke-width:2px,color:#bf360c
-    classDef output fill:#f1f8e9,stroke:#33691e,stroke-width:3px,color:#1b5e20
-    classDef wip fill:#fffde7,stroke:#fbc02d,stroke-width:1px,stroke-dasharray: 5 5,color:#f57f17
-
-
-    subgraph UserInteraction ["User Interaction Layer (React/Typescript)"]
-        UI[("User Interface<br/>(Control Panel & Inputs)")]:::input
-        State["State Management<br/>(React Hooks / Context)"]:::input
-    end
-
-    subgraph CPULogic ["CPU Orchestration & Physics"]
-        Orchestrator["Render Loop Orchestrator<br/>(TypeScript)"]:::orchestration
-        SAB[("SharedArrayBuffer v2<br/>(Zero-Copy Protocol)")]:::memory
-
-        subgraph CognitiveLayer ["Cognitive Supervisor (Experimental)"]
-            Scheduler["Entropy Scheduler<br/>(Variance Analysis)"]:::wip
-            Predictor["Saccade Predictor<br/>(Input Heuristics)"]:::wip
-        end
-
-
-        subgraph RustKernel ["Rust Physics Kernel (WASM)"]
-            PhysicsTick["Physics Tick (75Hz Active / 1Hz Idle)"]:::kernel
-            EKF["Extended Kalman Filter<br/>(Camera Prediction)"]:::kernel
-            Integrator["Adaptive RKF45<br/>(Precise Geodesics)"]:::kernel
-            Metric["Kerr-Schild Metric<br/>(Horizon Regularity)"]:::kernel
-            Spectrum["Spectral Engine<br/>(SPD Basis Functions)"]:::kernel
-        end
-
-    end
-
-    subgraph GPULogic ["GPU Compute & Render"]
-        subgraph ShaderEngine ["Renderer (WebGL 2.0 / WebGPU)"]
-            RayMarch["Ray-Marching Kernel<br/>(Velocity-Verlet Integrator)"]:::compute
-            PostProcess["Post-Processing<br/>(Bloom / Tone Map / TAA)"]:::compute
-        end
-        subgraph ThreeJS ["Data Visualization (React Three Fiber)"]
-            SpacetimeGrid["Spacetime Analytics<br/>(3D Volumetric / Flow)"]:::compute
-        end
-        NRS["Neural Radiance Surrogate<br/>(MLP Inference)"]:::wip
-        GRMHD["Fluid Dynamics<br/>(Curl-Noise Advection)"]:::wip
-    end
-
-    Display(("Viewport Output<br/>(Canvas Element)")):::output
-
-    %% Data Flow
-    UI --> State
-    State -- "Input / Config" --> Orchestrator
-
-    Orchestrator -- "Write Inputs" --> SAB
-    SAB <--> PhysicsTick
-
-    PhysicsTick --> EKF
-    PhysicsTick --> Integrator
-    PhysicsTick --> Spectrum
-
-    Spectrum -- "Generate LUTs" --> SAB
-    Integrator -- "Update State" --> SAB
-
-    Orchestrator -- "Dispatch Params" --> ComputeSelect
-    SAB -- "Read Physics Data" --> ComputeSelect
-
-    ComputeSelect -- "Active Tiles" --> RayMarch
-    RayMarch -- "HDR Buffer" --> PostProcess
-    RayMarch -- "Variance Data" --> Variance
-    Variance -- "Entropy Map" --> Scheduler
-    Scheduler -- "Priority Queue" --> ComputeSelect
-    PostProcess --> Display
-
-    %% Feedback Loop
-    Display -.-> Orchestrator
+flowchart LR
+    Page["React page and controls"] -->|mass, spin| Bridge["PhysicsBridge"]
+    Bridge -->|INIT, UPDATE_PARAMS| Worker["Physics worker"]
+    Worker --> WASM["gravitas-wasm and gravitas-core"]
+    WASM --> Worker
+    Worker -->|shared telemetry| Bridge
+    Worker -->|transferred DISK_PROFILE| Bridge
+    Page -->|simulation parameters| Renderer["WebGL 2 or experimental WebGPU"]
+    Camera["useCamera and liveCamera"] -->|angles| Renderer
+    Bridge -->|radial samples| Renderer
+    Bridge -->|optional shadow guide| Renderer
+    Renderer --> Rays["Kerr rays and disk transfer"]
+    Rays --> HDR["HDR scene"]
+    HDR --> Resolve["Temporal filtering and tone mapping"]
+    Resolve --> Canvas["Canvas"]
 ```
 
----
+- [The page](../src/app/page.tsx) owns the simulation state. [Simulation config](../src/config/simulation.config.ts) defines parameter ranges, spin and feature presets. [The opening shot](../src/config/reference-shot.config.ts) supplies the camera, disk, sky and exposure defaults. Presets can override individual rendering features.
+- [useCamera](../src/hooks/useCamera.ts) publishes the current angles on [liveCamera](../src/engine/camera-live.ts) every animation frame. The renderer can follow those angles independently of the React update cadence. The separate [physics hook](../src/hooks/usePhysicsState.ts) computes dimensionless HUD radii and the camera clock factor without changing the worker state.
+- [PhysicsBridge](../src/engine/physics-bridge.ts) initializes [the worker](../src/workers/physics.worker.ts), reports readiness and tracks its heartbeat. The worker imports the wasm-pack build of [gravitas-wasm](../physics-engine/gravitas-wasm/src/lib.rs). Without shared memory, the bridge can load the same module on the main thread.
+- [gravitas-core](../physics-engine/gravitas-core/src) implements the metric, geodesic library, disk and critical curve in Rust. The Rust reference geodesic integrators are tested independently. They do not run once per screen pixel.
 
-## 2. Project File Structure Analysis
+## Moving data across the worker boundary
 
-The project is organized into strictly defined modules to separate concerns between the React application lifecycle, the CPU-side physics engine (Rust), and the GPU-side shader programs.
+The [shared schema](../src/engine/sab-schema.ts) uses indices of 32-bit elements. Byte offsets are four times the indices. The worker copies camera and physics data from WebAssembly memory into shared memory. It increments the sequence counter before and after the copy. Readers accept a snapshot only when the counter is even and unchanged across the copy.
 
-```text
-src/
-├── app/                                  # Next.js App Router (Entry Points)
-├── components/                           # UI & Rendering Components
-├── config/                                # Static Configuration
-├── engine/                               # WASM Integration
-├── hooks/                                # Logic & State Management
-├── rendering/                            # Rendering Orchestration
-├── shaders/                              # GLSL & WGSL Programs
-├── workers/                              # Off-Main-Thread Computation
-└── ...
+| Block     | Start index | Contents                                      |
+| --------- | ----------: | --------------------------------------------- |
+| CONTROL   |           0 | Operator inputs and time step                 |
+| CAMERA    |          64 | Camera position, velocity and orientation     |
+| PHYSICS   |         128 | Metric radii, mass, spin and the shadow guide |
+| TELEMETRY |         256 | Sequence counter and reserved telemetry slots |
+| LUTS      |        2048 | Reserved region                               |
 
-physics-engine/                           # Rust Physics Kernel
-├── gravitas-core/                        # Core Math Library
-└── gravitas-wasm/                        # WASM FFI Layer
-```
+The PHYSICS block holds 128 floats. Its slot 15 holds the guide point count. Slots 16–127 hold up to 56 pairs. Sampling both branches within this limit keeps the curve closed. WebGL uses the current polar angle to request the guide.
 
----
+The disk profile travels separately from the shared block. On initialization and spin changes the worker transfers a fresh `Float32Array` in a `DISK_PROFILE` message with its spin. The bridge discards stale replies. Logarithmic sampling from the signed ISCO to 100 M and normalization to the peak make the 512-element profile independent of mass. The main-thread fallback calls the same WebAssembly export. Both renderers have an analytic startup profile.
 
-## 3. Architecture Logic Levels
+## Rendering
 
-The system employs a multi-tiered architecture to balance precision, performance, and flexibility.
+[WebGLRenderer](../src/rendering/webgl/renderer.ts) uses [ShaderManager](../src/shaders/manager.ts) to compile feature variants of [the fragment shader](../src/shaders/blackhole/fragment.glsl.ts). The noise field, single-channel R16F disk profile and Milky Way panorama use texture units 2, 4 and 6. The fragment shader traces one backward ray per sample and accumulates disk emission before adding the transmitted sky. The shadow guide is a separate diagnostic.
 
-### 3.1. Level 1: Orchestration (TypeScript)
+The two backends share [diskFlags](../src/types/simulation.ts). Bit 0 enables the orbiting tracer. Bit 1 overrides light travel time for the simultaneous-emission comparison. Zero selects delayed emission and an unmarked disk. WebGL uses the integer uniform `u_diskFlags`. WebGPU uses `disk_flags` at byte 28 of its 32-byte physics uniform, the previously unused last word. The Rust/WASM shared memory layout is unchanged.
 
-**Responsibility**: Input handling, UI state, and the main Event Loop.
+The high-quality preset allows 128 steps. Software WebGL caps the budget at 64 and limits the scene to about 480,000 pixels at rest or 120,000 during camera movement. It disables subpixel jitter at low software frame rates. A separate optional Auto-Tune controller adjusts quality and render scale. The HDR scene goes through temporal filtering, optional bloom and a tone-mapped display pass.
 
-- **Role**: Conductor. It does not perform heavy math.
-- **Data**: Reads user input, writes to the **SharedArrayBuffer (SAB)**, and dispatches GPU commands.
+The experimental [WebGPU renderer](../src/rendering/webgpu/renderer.ts) uses [a WGSL compute shader](../src/shaders/compute.wgsl.ts). Group 0 has the camera uniform, physics uniform, disk storage buffer and rgba16float output at bindings 0–3. The disk buffer begins with eight floats in order of temperature, optical density, gain, outer radius, aspect ratio, lensing strength, Doppler switch and star density. The 512 profile samples start at byte 32. A negative first sample selects the analytic fallback. A compute pass filters the image before a fullscreen tone-map pass. If device initialization or presentation fails, the page falls back to WebGL when available.
 
-### 3.2. Level 2: Physics Kernel (Rust/WASM)
-
-**Responsibility**: High-precision relativistic calculations and state stability.
-
-- **Role**: The Brain. Runs at a variable high-frequency tick (75Hz Active / 1Hz Idle).
-- **Core Modules**:
-  - **`kerr`**: Solves exact physics invariants using `f64`. Implements **Kerr-Schild coordinates** to ensure the metric remains regular at the event horizon.
-  - **`geodesic` / `integrator`**: Integrates ray paths using an **Adaptive RKF45** method for scientific ground truth.
-  - **`spectrum`**: Generates LUTs for Doppler-shifted blackbody radiation.
-  - **`camera`**: Uses an **Extended Kalman Filter (EKF)** to predict camera movement and eliminate latency.
-
-### 3.3. Level 3: Compute & Render (WebGL 2.0 / WebGPU)
-
-**Responsibility**: Massively parallel ray tracing and cinematic visualization.
-
-- **Role**: The Muscle. Executes billions of ray steps per frame.
-- **Key Implementation**:
-  - **WebGL 2.0 Shaders (Current)**: Primary production engine. Uses **Regularized Kerr-Schild Acceleration** with a **Velocity-Verlet** integrator.
-  - **WebGPU (Alpha)**: Strategic transition layer for subgroup-level optimizations and compute-based denoising.
-  - **React Three Fiber**: Handles light-weight data visualization overlays (grids, vectors).
-
-### 3.4. Level 4: Cognitive Supervisor (Heuristics)
-
-**Responsibility**: Intelligent workload allocation and prediction.
-
-- **Role**: The Tactician. Optimizes _where_ and _when_ to render.
-- **Modules**:
-  - **Entropy Scheduler**: **[ROADMAP]**. Analyzes frame variance to direct compute shaders to "interesting" regions.
-  - **Saccade Predictor**: **[ROADMAP]**. Detects rapid eye/camera movements and temporarily reduces resolution.
-
----
-
-## 4. Zero-Copy Communication Protocol (SAB)
-
-To eliminate Garbage Collection (GC) pauses, the system uses a rigid binary protocol over a `SharedArrayBuffer` shared between JS, Rust, and (via mapping) the GPU.
-
-| Offset  | Section       | Size     | Content                                                |
-| :------ | :------------ | :------- | :----------------------------------------------------- |
-| `0x000` | **Control**   | 64B      | Mutex locks, Frame Counters, Ready Flags (Atomics).    |
-| `0x040` | **Camera**    | 64B      | Position, Quaternion, Velocity Vectors (EKF State).    |
-| `0x080` | **Physics**   | 128B     | Mass, Spin, $r_{horizon}$, $r_{isco}$, $T_{disk}$.     |
-| `0x100` | **Telemetry** | 256B     | FPS, Frame Time, GPU Disjoint Timer values.            |
-| `0x800` | **LUTs**      | Variable | Spectral Intensity Tables, Accretion Density Profiles. |
-
----
-
-## 5. Mathematical Framework (Advanced)
-
-### 5.1. Symplectic Integration
-
-Geometric optics are validated using an **Adaptive Runge-Kutta-Fehlberg 4(5)** integrator, which conserves the Hamiltonian energy $H = \frac{1}{2} g^{\mu\nu} p_\mu p_\nu = 0$ by adjusting step sizes to maintain local error bounds.
-
-### 5.2. Radiative Transfer
-
-The engine solves the **Radiative Transfer Equation (RTE)** along the ray path:
-$$ \frac{dI*\nu}{d\lambda} = -\alpha*\nu I*\nu + j*\nu $$
-This allows for volumetric effects like self-shadowing and realistic limb darkening.
-
----
-
-## 6. Performance Logic
-
-### 6.1. OffscreenCanvas Implementation
-
-- **Purpose**: Future roadmap for Tier 3.
-- **Worker Management**: See `src/engine/worker-pool.ts` (WIP).
-- **Fallback Logic**: Standard WebGL 2.0 rendering if `SharedArrayBuffer` is unsupported.
-
-### 6.2. Predictive Latency Compensation
-
-The Rust kernel uses an **Extended Kalman Filter (EKF)** to predict the camera's position at the exact moment of V-Sync, eliminating input lag.
+The spacetime visualization is a separate view. It displays illustrative geometry and does not supply the light paths used in the main image.

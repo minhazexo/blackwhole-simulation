@@ -7,6 +7,7 @@ import { ergosphereRadius, horizonRadius } from "@/physics/kerr";
 interface ErgosphereMeshProps {
   mass: number;
   spin: number;
+  wireframe?: boolean;
   nPolar?: number;
   nAzimuthal?: number;
   opacity?: number;
@@ -26,6 +27,7 @@ interface ErgosphereMeshProps {
 export function ErgosphereMesh({
   mass,
   spin,
+  wireframe = false,
   nPolar = 48,
   nAzimuthal = 48,
   opacity = 0.25,
@@ -88,6 +90,7 @@ export function ErgosphereMesh({
           color="#4466dd"
           transparent
           opacity={opacity}
+          wireframe={wireframe}
           side={THREE.DoubleSide}
           depthWrite={false}
         />

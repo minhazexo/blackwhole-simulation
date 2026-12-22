@@ -2,7 +2,7 @@
 
 import React, { useMemo } from "react";
 import * as THREE from "three";
-import { horizonRadius } from "@/physics/kerr";
+import { horizonRadius, frameDraggingOmega } from "@/physics/kerr";
 
 interface VolumetricGridProps {
   mass: number;
@@ -73,7 +73,7 @@ export function VolumetricGrid({
 
     const step = size / divisions;
     const M = Math.max(mass, 0.01);
-    const a = Math.abs(spin) * M;
+    const a = spin * M;
     const a2 = a * a;
     const rs = 2.0 * M;
 
@@ -126,7 +126,6 @@ export function VolumetricGrid({
     const Sigma = (r: number, cosT: number) => r * r + a2 * cosT * cosT;
     const Delta = (r: number) => r * r - 2 * M * r + a2;
 
-
     const g_rr = (r: number, cosT: number) => {
       const d = Delta(r);
       if (Math.abs(d) < 1e-12) return 1e8;
@@ -174,17 +173,6 @@ export function VolumetricGrid({
     };
 
     // -----------------------------------------------------------------
-    // FROM frame_drag.rs: omega at arbitrary (r, theta)
-    // omega = 2Mar / [(r^2+a^2)^2 - a^2 Delta sin^2(theta)]
-    // -----------------------------------------------------------------
-    const omega_fd = (r: number, sin2T: number): number => {
-      if (Math.abs(spin) < 0.001) return 0;
-      const r2pa2 = r * r + a2;
-      const den = r2pa2 * r2pa2 - a2 * Delta(r) * sin2T;
-      return Math.abs(den) > 1e-15 ? (2 * M * a * r) / den : 0;
-    };
-
-    // -----------------------------------------------------------------
     // WARP FUNCTION
     // -----------------------------------------------------------------
     const warp = (pViz: THREE.Vector3): THREE.Vector3 | null => {
@@ -218,7 +206,7 @@ export function VolumetricGrid({
 
       // 3. FRAME-DRAG TWIST (capped at 60 degrees)
       if (Math.abs(spin) > 0.001) {
-        const w = omega_fd(r, sin2T);
+        const w = frameDraggingOmega(M, spin, r, sin2T);
         const rawAng = w * M * 8.0;
         const maxTwist = Math.PI / 3;
         const ang = Math.sign(rawAng) * Math.min(Math.abs(rawAng), maxTwist);

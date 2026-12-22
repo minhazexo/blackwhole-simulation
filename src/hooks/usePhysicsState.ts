@@ -1,60 +1,59 @@
 import { useMemo } from "react";
 import type { SimulationParams } from "@/types/simulation";
-import { physicsBridge } from "@/engine/physics-bridge";
+import {
+  horizonRadius,
+  photonSphere,
+  iscoRadius as diskRadius,
+} from "@/physics/kerr";
 
 export interface PhysicsState {
   normalizedSpin: number;
   eventHorizonRadius: number;
   photonSphereRadius: number;
   iscoRadius: number;
+  observerRadius: number;
   timeDilation: number;
   redshift: number;
 }
 
 /**
  * Hook to centralize physics calculations based on simulation parameters.
- * Uses the Rust PhysicsBridge for calculations.
+ * Pure UI calculations stay current even before the worker is ready.
  *
  * @param params - Current simulation parameters
  * @returns PhysicsState containing calculated metric properties
  */
-export function usePhysicsState(params: SimulationParams): PhysicsState {
+export function usePhysicsState(
+  params: SimulationParams,
+  inclination = ((params.verticalAngle ?? 90) * Math.PI) / 180,
+  zoom = params.zoom,
+): PhysicsState {
   return useMemo(() => {
-    // Spin is now directly in physics units [-1, 1]
+    // The panels label distances in M, so use dimensionless radii r/M.
     const normalizedSpin = Math.max(-1, Math.min(1, params.spin));
+    const a = Math.max(-0.9999, Math.min(0.9999, normalizedSpin));
+    const eventHorizonRadius = horizonRadius(1, a);
+    const photonSphereRadius = photonSphere(1, a);
+    const iscoRadius = diskRadius(1, a, a >= 0);
 
-    // Update bridge parameters if ready
-    if (physicsBridge.isReady()) {
-      physicsBridge.updateParameters(params.mass, normalizedSpin);
-    }
-
-    // Calculate core metric properties using the bridge
-    // Note: computeHorizon and computeISCO handle the checks internally
-    const eventHorizonRadius = physicsBridge.computeHorizon();
-
-    // Photon capture radius (Prograde circular photon orbit)
-    const photonSphereRadius = physicsBridge.computePhotonSphere();
-
-    // ISCO for prograde accretion disk
-    const iscoRadius = physicsBridge.computeISCO();
-
-    // Calculate observer-dependent properties at current camera distance (zoom in Rs)
-    const absoluteZoom = params.zoom * 2.0 * params.mass;
-    const r = Math.max(absoluteZoom, eventHorizonRadius * 1.01);
-
-    // Exact Kerr Time Dilation from Rust
-    const timeDilation = physicsBridge.computeDilation(r);
-
-    // Gravitational Redshift z = 1/sqrt(-g_tt) - 1
-    const redshift = timeDilation - 1.0;
+    // Locally nonrotating observer, as in the WebGL camera. For a photon
+    // with zero axial angular momentum the redshift to infinity is 1/α - 1.
+    const r = Math.max(zoom * 2, eventHorizonRadius * 1.01);
+    const sigma = r * r + (a * Math.cos(inclination)) ** 2;
+    const delta = r * r - 2 * r + a * a;
+    const area =
+      (r * r + a * a) ** 2 - delta * (a * Math.sin(inclination)) ** 2;
+    const timeDilation = Math.sqrt(area / (sigma * delta));
+    const redshift = timeDilation - 1;
 
     return {
       normalizedSpin,
       eventHorizonRadius,
       photonSphereRadius,
       iscoRadius,
+      observerRadius: r,
       timeDilation,
       redshift,
     };
-  }, [params.mass, params.spin, params.zoom]);
+  }, [params.spin, zoom, inclination]);
 }

@@ -15,6 +15,29 @@ describe("usePhysicsState", () => {
     expect(result.current.redshift).toBeGreaterThanOrEqual(0);
   });
 
+  it("uses radii in M and a signed inner disk orbit", () => {
+    const { result, rerender } = renderHook(
+      ({ mass, spin }) => usePhysicsState({ ...DEFAULT_PARAMS, mass, spin }),
+      { initialProps: { mass: 1, spin: 0.8 } },
+    );
+    expect(result.current.iscoRadius).toBeCloseTo(2.9066, 3);
+    rerender({ mass: 7, spin: -0.8 });
+    expect(result.current.eventHorizonRadius).toBeCloseTo(1.6);
+    expect(result.current.iscoRadius).toBeCloseTo(8.43176, 3);
+  });
+
+  it("uses the locally nonrotating clock inside the equatorial static limit", () => {
+    const { result } = renderHook(() =>
+      usePhysicsState({ ...DEFAULT_PARAMS, spin: 0.8, zoom: 0.9 }, Math.PI / 2),
+    );
+    const delta = 1.8 ** 2 - 2 * 1.8 + 0.8 ** 2;
+    const area = (1.8 ** 2 + 0.8 ** 2) ** 2 - delta * 0.8 ** 2;
+    expect(result.current.timeDilation).toBeCloseTo(
+      Math.sqrt(area / (1.8 ** 2 * delta)),
+      7,
+    );
+  });
+
   it("normalizes spin correctly from UI range to physics range", () => {
     // Max spin (5.0) -> 1.0
     const maxSpinParams = { ...DEFAULT_PARAMS, spin: 5.0 };

@@ -1,7 +1,8 @@
 import { useEffect, useCallback, useMemo } from "react";
 import type { SimulationParams } from "@/types/simulation";
 import { DEFAULT_PARAMS } from "@/types/simulation";
-import { getPreset } from "@/config/feature-flags";
+import { getPreset, matchesPreset } from "@/config/feature-flags";
+import { SIMULATION_CONFIG } from "@/config/simulation.config";
 import type { PresetName } from "@/types/features";
 
 /**
@@ -25,6 +26,9 @@ const URL_KEYS = [
   "diskTemp",
   "diskDensity",
   "diskSize",
+  "diskScaleHeight",
+  "starDensity",
+  "roll",
   "autoSpin",
 ] as const;
 
@@ -47,14 +51,21 @@ function parseHash(): Partial<SimulationParams> {
     if (!key || !value) continue;
 
     if ((URL_KEYS as readonly string[]).includes(key)) {
-      const num = parseFloat(value);
-      if (!isNaN(num) && isFinite(num)) {
-        (parsed as Record<string, number>)[key] = num;
+      // Shared links must respect the same physical bounds as the sliders.
+      const num = Number(value);
+      if (Number.isFinite(num)) {
+        const field = key as UrlKey;
+        const { min, max } =
+          field === "roll" ? { min: -360, max: 360 } : SIMULATION_CONFIG[field];
+        parsed[field] = Math.max(min, Math.min(max, num));
       }
     }
 
-    if (key === "paused") {
-      parsed.paused = value === "true";
+    if (
+      (key === "paused" || key === "hotSpot" || key === "lightTravelTime") &&
+      (value === "true" || value === "false")
+    ) {
+      parsed[key] = value === "true";
     }
 
     if (key === "preset") {
@@ -86,17 +97,21 @@ function encodeHash(params: SimulationParams): string {
     const val = params[key as UrlKey];
     const def = DEFAULT_PARAMS[key as UrlKey];
     // Only encode non-default values to keep URLs short
-    if (val !== def) {
+    if (val !== undefined && val !== def) {
       parts.push(`${key}=${val}`);
     }
   }
 
-  if (
-    params.performancePreset &&
-    params.performancePreset !== "ultra-quality"
-  ) {
-    parts.push(`preset=${params.performancePreset}`);
-  }
+  if (params.paused) parts.push("paused=true");
+  if (params.hotSpot) parts.push("hotSpot=true");
+  if (params.lightTravelTime === false) parts.push("lightTravelTime=false");
+
+  // The opening shot uses high quality without jets. Replaying the
+  // entire preset for that shot would turn jets back on after a reload.
+  const preset = params.features
+    ? matchesPreset(params.features)
+    : params.performancePreset;
+  if (preset && preset !== "custom") parts.push(`preset=${preset}`);
 
   return parts.length > 0 ? `#${parts.join("&")}` : "";
 }

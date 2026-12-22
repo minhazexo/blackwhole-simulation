@@ -104,9 +104,9 @@ export const reprojectionFragmentShader = `#version 300 es
     //   → reduce accumulation to prevent ghosting on high-contrast moving features.
     // Low variance = flat empty space / smooth disk interior.
     //   → keep full accumulation for maximum temporal noise suppression.
-    // Remap: variance of 0 → weight 1.0 (full blend); variance of 0.15 → weight 0.5.
+    // Remap: variance of 0 → weight 1.0 (full blend); variance above 0.32 → weight 0.78.
     float lumaVariance = std.x;
-    float varianceWeight = 1.0 - clamp(lumaVariance * 4.0, 0.0, 0.55);
+    float varianceWeight = 1.0 - clamp(lumaVariance * 0.7, 0.0, 0.22);
 
     float alpha = u_cameraMoving ? 0.0 : u_blendFactor * varianceWeight;
     

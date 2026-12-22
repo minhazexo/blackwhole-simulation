@@ -23,11 +23,17 @@ export const liveCamera = {
   phi: 1.693,
   /** Incremented on every push; 0 = never seeded (use prop fallback). */
   seq: 0,
+  zoom: undefined as number | undefined,
 };
 
 /** Publish the latest integrated pose. Called every rAF tick. */
-export function pushLiveCamera(theta: number, phi: number): void {
+export function pushLiveCamera(
+  theta: number,
+  phi: number,
+  zoom?: number,
+): void {
   liveCamera.theta = theta;
   liveCamera.phi = phi;
+  liveCamera.zoom = zoom;
   liveCamera.seq += 1;
 }

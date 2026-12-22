@@ -49,11 +49,8 @@ export const brightPassShader = `#version 300 es
     float luminance = dot(color.rgb, vec3(0.299, 0.587, 0.114));
     
     // Extract bright pixels above threshold
-    if (luminance > u_threshold) {
-      fragColor = color;
-    } else {
-      fragColor = vec4(0.0);
-    }
+    float shoulder = smoothstep(0.0, 2.0 * u_threshold, luminance);
+    fragColor = vec4(color.rgb * shoulder / (1.0 + 0.22 * luminance), 1.0);
   }
 `;
 
@@ -79,7 +76,7 @@ export const blurShader = `#version 300 es
     vec3 result = texture(u_texture, v_texCoord).rgb * weights[0];
     
     for (int i = 1; i < 5; i++) {
-      vec2 offset = u_direction * texelSize * float(i);
+      vec2 offset = u_direction * texelSize * float(i) * 2.4;
       result += texture(u_texture, v_texCoord + offset).rgb * weights[i];
       result += texture(u_texture, v_texCoord - offset).rgb * weights[i];
     }
@@ -117,7 +114,7 @@ export const combineShader = `#version 300 es
     vec3 bloomColor = texture(u_bloomTexture, v_texCoord).rgb;
     
     // Additive blending in linear space
-    vec3 result = sceneColor + bloomColor * u_bloomIntensity;
+    vec3 result = sceneColor + bloomColor * vec3(1.0,0.68,0.48) * u_bloomIntensity;
     
     // FINAL PASS: Apply Tone Mapping & Gamma
     result = aces_tone_mapping(result);

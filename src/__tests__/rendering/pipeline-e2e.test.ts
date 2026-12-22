@@ -118,6 +118,20 @@ describe("Rendering Pipeline", () => {
     expect(vi.mocked(gl.viewport)).toHaveBeenCalledWith(0, 0, 1000, 500);
   });
 
+  it("downsamples a supersampled scene to the canvas with and without bloom", () => {
+    const bloom = new BloomManager(gl);
+    bloom.initialize(800, 600);
+    bloom.resize(1200, 900, 800, 600);
+    bloom.updateConfig({ enabled: true });
+    const scene = bloom.getSceneTexture() as WebGLTexture;
+    bloom.applyBloomToTexture(scene);
+    const viewport = vi.mocked(gl.viewport);
+    expect(viewport).toHaveBeenCalledWith(0, 0, 600, 450);
+    expect(viewport).toHaveBeenLastCalledWith(0, 0, 800, 600);
+    bloom.drawTextureToScreen(scene);
+    expect(viewport).toHaveBeenLastCalledWith(0, 0, 800, 600);
+  });
+
   it("BloomManager returns null and logs warning if FBO missing", () => {
     const bloom = new BloomManager(gl);
     bloom.initialize(800, 600);

@@ -19,6 +19,9 @@ export interface CameraState {
   zoomVelocity: number;
   /** Damping factor for momentum decay */
   damping: number;
+  /** Transient cinematic values. User settings stay untouched during playback. */
+  viewZoom?: number;
+  sceneSeconds?: number;
 }
 
 /**
@@ -34,44 +37,16 @@ export type CinematicMode =
 export interface CinematicState {
   active: boolean;
   mode: CinematicMode;
-  startTime: number;
-  lastTime: number; // For physics integration (dt)
-  startParams: {
-    theta: number;
-    phi: number;
-    zoom: number;
-  };
-  // Physics State for Infall
-  velocity: number; // Radial velocity (dr/dt) in Rs/s
-  angularMomentum: number; // Conserved L = r^2 * omega
-  // Recovery phase: smooth interpolation back to origin after cinematic ends
+  lastTime: number;
+  elapsed: number;
+  startParams: { theta: number; phi: number; zoom: number };
+  from: { theta: number; phi: number; zoom: number };
+  velocity: number;
+  angularMomentum: number;
   recovering: boolean;
-  recoverStartTime: number;
-  // --- Viewpoint flight state ---
-  viewpointId?: string;
-  /** Flying = interpolating to target; Dwelling = at target with characteristic animation */
-  viewpointPhase?: "flying" | "dwelling";
-  viewpointStartParams?: { theta: number; phi: number; zoom: number };
-  viewpointTargetParams?: { theta: number; phi: number; zoom: number };
-  viewpointPhaseStartTime?: number;
-  viewpointAnimType?: "orbit" | "drift" | "still";
-  viewpointAnimSpeed?: number;
-  // --- Viewpoints Tour state ---
-  /** Ordered list of viewpoint IDs for the auto-tour */
-  tourViewpointIds?: string[];
-  /** Current index into tourViewpointIds */
-  tourIndex?: number;
-  /** Total number of viewpoints in this tour */
-  tourTotal?: number;
-  /** Duration (seconds) each viewpoint dwells before advancing */
-  tourDwellDuration?: number;
-  /**
-   * When true the tour dwell timer is frozen: the camera stops drifting and
-   * the tour will not advance to the next scene until resumed. The scene
-   * itself stays on screen (unlike pausing the simulation, which would stop
-   * the disk as well).
-   */
-  tourPaused?: boolean;
+  tourIndex: number;
+  tourPaused: boolean;
+  reducedMotion: boolean;
 }
 
 /**
@@ -94,7 +69,7 @@ export interface TouchState {
 }
 
 // Constants for camera positioning
-export const DEFAULT_ZOOM = SIMULATION_CONFIG.zoom.default;
+export const DEFAULT_ZOOM = REFERENCE_SHOT.camera.distance;
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 500.0;
 export const FOV_DEGREES = 45;
@@ -150,24 +125,15 @@ export function createInitialCinematicState(): CinematicState {
   return {
     active: false,
     mode: null,
-    startTime: 0,
+    elapsed: 0,
     lastTime: 0,
     startParams: { theta: 0, phi: 0, zoom: 0 },
+    from: { theta: 0, phi: 0, zoom: 0 },
     velocity: 0,
     angularMomentum: 0,
     recovering: false,
-    recoverStartTime: 0,
-    viewpointId: undefined,
-    viewpointPhase: undefined,
-    viewpointStartParams: undefined,
-    viewpointTargetParams: undefined,
-    viewpointPhaseStartTime: undefined,
-    viewpointAnimType: undefined,
-    viewpointAnimSpeed: undefined,
-    tourViewpointIds: undefined,
-    tourIndex: undefined,
-    tourTotal: undefined,
-    tourDwellDuration: undefined,
+    tourIndex: 0,
     tourPaused: false,
+    reducedMotion: false,
   };
 }

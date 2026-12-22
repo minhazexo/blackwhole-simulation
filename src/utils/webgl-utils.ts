@@ -235,8 +235,11 @@ export function createNoiseTexture(
   size: number = 256,
 ): WebGLTexture | null {
   const data = new Uint8Array(size * size * 4);
+  // Repeatable sky and disk structure across reloads and context restores.
+  let seed = 0x4b455252;
   for (let i = 0; i < data.length; i++) {
-    data[i] = Math.floor(Math.random() * 255);
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    data[i] = seed >>> 24;
   }
   return createTextureFromData(gl, {
     width: size,

@@ -72,11 +72,20 @@ fn angular_velocity(r: f64, m: f64, a: f64) -> f64 {
 // Full Page-Thorne (Novikov-Thorne) relativistic flux
 // ============================================================================
 
+/// The gas has positive angular momentum. Negative a* means a counter-rotating hole.
+pub fn disk_isco(bh: &Kerr) -> f64 {
+    bh.isco(if bh.spin() < 0.0 {
+        Orbit::Retrograde
+    } else {
+        Orbit::Prograde
+    })
+}
+
 /// Compute the Page-Thorne radiative flux F(r) for a Novikov-Thorne disk.
 ///
 /// The flux per unit proper area of the disk is:
 ///
-///   F(r) = -(M_dot / 4 pi) * (Omega,r / (E - Omega*Lz)^2)
+///   F(r) = -(M_dot / (4 pi r)) * (Omega,r / (E - Omega*Lz)^2)
 ///          * integral_{r_isco}^{r} (E - Omega*Lz) * Lz,r  dr'
 ///
 /// where E, Lz, Omega are the specific energy, angular momentum, and angular
@@ -93,31 +102,19 @@ fn angular_velocity(r: f64, m: f64, a: f64) -> f64 {
 /// The dimensionless flux F(r) * 4pi / M_dot. Multiply by M_dot/(4 pi) to get
 /// physical flux.
 pub fn page_thorne_flux(r: f64, bh: &Kerr, m_dot: f64) -> f64 {
+    let inner = disk_isco(bh);
+    if r <= inner || m_dot <= 0.0 {
+        return 0.0;
+    }
+    m_dot * flux_from_integral(r, bh, flux_integral(inner, r, bh, 200))
+}
+
+fn flux_integral(r_isco: f64, r: f64, bh: &Kerr, n: usize) -> f64 {
     let m = bh.mass();
     let a = bh.a();
-    let r_isco = bh.isco(Orbit::Prograde);
-
-    if r <= r_isco {
-        return 0.0;
-    }
-
-    // Quantities at radius r
-    let e_r = specific_energy(r, m, a);
-    let lz_r = specific_angular_momentum(r, m, a);
-    let omega_r = angular_velocity(r, m, a);
-
-    let denom = e_r - omega_r * lz_r;
-    if denom.abs() < 1e-30 {
-        return 0.0;
-    }
-
-    // Numerical derivative: dOmega/dr at r
-    let dr = r * 1e-5;
-    let omega_dr = (angular_velocity(r + dr, m, a) - angular_velocity(r - dr, m, a)) / (2.0 * dr);
-
     // Numerical integration of the Page-Thorne integrand from r_isco to r
-    // using composite Simpson's rule with 200 panels
-    let n = 200usize;
+    // using composite Simpson's rule
+
     let h = (r - r_isco) / n as f64;
 
     if h <= 0.0 {
@@ -145,14 +142,34 @@ pub fn page_thorne_flux(r: f64, bh: &Kerr, m_dot: f64) -> f64 {
         let weight = if i % 2 == 0 { 2.0 } else { 4.0 };
         sum += weight * integrand(rp);
     }
-    let integral = sum * h / 3.0;
+    sum * h / 3.0
+}
 
-    // F(r) = -(M_dot / 4pi) * (dOmega/dr) / (E - Omega*Lz)^2 * integral
+fn flux_from_integral(r: f64, bh: &Kerr, integral: f64) -> f64 {
+    let m = bh.mass();
+    let a = bh.a();
+    // Quantities at radius r
+    let e_r = specific_energy(r, m, a);
+    let lz_r = specific_angular_momentum(r, m, a);
+    let omega_r = angular_velocity(r, m, a);
+
+    let denom = e_r - omega_r * lz_r;
+    if denom.abs() < 1e-30 {
+        return 0.0;
+    }
+
+    // Numerical derivative: dOmega/dr at r
+    let dr = r * 1e-5;
+    let omega_dr = (angular_velocity(r + dr, m, a) - angular_velocity(r - dr, m, a)) / (2.0 * dr);
+
+    // F(r) = -(M_dot / (4pi r)) * (dOmega/dr) / (E - Omega*Lz)^2 * integral
     // We return F * 4pi / M_dot (dimensionless), then scale by m_dot
-    let flux = -(omega_dr / (denom * denom)) * integral;
+    // The equatorial (t, r, phi) determinant contributes sqrt(-g) = r.
+    // This recovers F ~ 3 M dot{M} / (8 pi r^3) in the weak field.
+    let flux = -omega_dr * integral / (r * denom * denom);
 
     // flux should be positive for physical emission
-    flux.abs() * m_dot
+    flux.max(0.0)
 }
 
 /// Temperature profile from the full Page-Thorne flux.
@@ -170,46 +187,41 @@ pub fn temperature(r: f64, bh: &Kerr, m_dot: f64) -> f64 {
 
     // Scale to physical temperature
     // T_max ~ 10^7 K for M_dot ~ 1 (Eddington), M ~ 10 M_sun
-    let t_scale = 1e7 * m_dot.powf(0.25);
+    let t_scale = 1e7;
+    // The flux already contains the accretion rate.
     t_scale * flux.powf(0.25)
 }
 
-/// Generate a lookup table of disk temperature from r_isco to r_outer.
-///
-/// Returns a Vec<f32> of normalized temperatures suitable for GPU texture upload.
+/// Sample the zero-torque disk from the ISCO through 100 M on a logarithmic
+/// grid. Integrate only each new interval. Equal log steps resolve the peak
+/// near the inner edge even for rapidly spinning holes.
 pub fn generate_temperature_lut(bh: &Kerr, width: usize) -> Vec<f32> {
-    let rin = bh.isco(Orbit::Prograde);
-    let rout = 50.0 * bh.mass();
-    let mut buffer = Vec::with_capacity(width);
-
-    // Find max temperature for normalization
-    let mut max_temp: f64 = 0.0;
-    let temps: Vec<f64> = (0..width)
-        .map(|i| {
-            let t = i as f64 / (width - 1).max(1) as f64;
-            let r = rin + t * (rout - rin);
-            let temp = temperature(r, bh, 1.0);
-            if temp > max_temp {
-                max_temp = temp;
-            }
-            temp
-        })
-        .collect();
-
-    // Normalize to [0, 1] range for GPU texture
-    let norm = if max_temp > 0.0 { 1.0 / max_temp } else { 1.0 };
-    for &t in &temps {
-        buffer.push((t * norm) as f32);
+    let inner = disk_isco(bh);
+    let span = (100.0 * bh.mass() / inner).ln();
+    let mut profile = vec![0.0_f32; width];
+    let mut peak = 0.0_f32;
+    let mut integral = 0.0;
+    let mut prev = inner;
+    for (i, value) in profile.iter_mut().enumerate().skip(1) {
+        let r = inner * (span * i as f64 / (width - 1) as f64).exp();
+        integral += flux_integral(prev, r, bh, 2);
+        *value = flux_from_integral(r, bh, integral).sqrt().sqrt() as f32;
+        peak = peak.max(*value);
+        prev = r;
     }
-
-    buffer
+    if peak > 0.0 {
+        for t in &mut profile {
+            *t /= peak;
+        }
+    }
+    profile
 }
 
 /// Compute the flux-weighted effective temperature at multiple radii.
 ///
 /// Returns `(radii, temperatures)` as parallel vectors, useful for plotting.
 pub fn temperature_profile(bh: &Kerr, n_points: usize) -> (Vec<f64>, Vec<f64>) {
-    let rin = bh.isco(Orbit::Prograde);
+    let rin = disk_isco(bh);
     let rout = 50.0 * bh.mass();
     let mut radii = Vec::with_capacity(n_points);
     let mut temps = Vec::with_capacity(n_points);
@@ -229,9 +241,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disk_profile_matches_independent_radial_integrals() {
+        for spin in [-0.99, 0.0, 0.5, 0.99] {
+            let bh = Kerr::new(2.0, spin);
+            let rin = disk_isco(&bh);
+            let table = generate_temperature_lut(&bh, 512);
+            assert_eq!(table[0], 0.0);
+            let peak = table.iter().position(|&v| v == 1.0).unwrap();
+            let radius = |i: usize| rin * (200.0 / rin).powf(i as f64 / 511.0);
+            let max_t = temperature(radius(peak), &bh, 1.0);
+            for i in [5, 32, 128, 310, 511] {
+                let expected = temperature(radius(i), &bh, 1.0) / max_t;
+                assert!((table[i] as f64 - expected).abs() < 0.001);
+            }
+            assert!(
+                (temperature(30.0, &bh, 16.0) / temperature(30.0, &bh, 1.0) - 2.0).abs() < 1e-8
+            );
+        }
+    }
+
+    #[test]
+    fn signed_disk_and_weak_field_limit() {
+        let bh = Kerr::new(1.0, -0.9);
+        assert!((disk_isco(&bh) - 8.71735).abs() < 0.0001);
+        assert_eq!(page_thorne_flux(8.0, &bh, 1.0), 0.0);
+        let ratio = page_thorne_flux(500.0, &bh, 1.0) / page_thorne_flux(1000.0, &bh, 1.0);
+        assert!((ratio - 8.0).abs() < 0.6);
+    }
+
+    #[test]
     fn test_flux_zero_at_isco() {
         let bh = Kerr::new(1.0, 0.0);
-        let isco = bh.isco(Orbit::Prograde);
+        let isco = disk_isco(&bh);
         let f = page_thorne_flux(isco, &bh, 1.0);
         assert!(
             f.abs() < 1e-10,
@@ -243,7 +284,7 @@ mod tests {
     #[test]
     fn test_flux_positive_outside_isco() {
         let bh = Kerr::new(1.0, 0.0);
-        let isco = bh.isco(Orbit::Prograde);
+        let isco = disk_isco(&bh);
         let f = page_thorne_flux(isco * 1.5, &bh, 1.0);
         assert!(f > 0.0, "Flux should be positive outside ISCO, got {}", f);
     }
@@ -288,7 +329,7 @@ mod tests {
     #[test]
     fn test_temperature_profile_peaks_near_isco() {
         let bh = Kerr::new(1.0, 0.0);
-        let isco = bh.isco(Orbit::Prograde);
+        let isco = disk_isco(&bh);
         let (radii, temps) = temperature_profile(&bh, 200);
 
         // Find peak

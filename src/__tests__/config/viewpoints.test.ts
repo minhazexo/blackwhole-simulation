@@ -8,7 +8,7 @@
  *  - every camera pose is inside the accepted ranges and, crucially, outside
  *    the shader's inner clamp and the disk's inner edge, so a stop can never
  *    render an all-black frame (r = zoom * 2 in units of M, see the shader's
- *    `length(ro) < rh * 1.5` kamikaze guard).
+ *    1.01 horizon-radius camera clamp).
  */
 
 import { describe, it, expect } from "vitest";
@@ -19,10 +19,11 @@ import {
   getViewpoint,
 } from "@/config/viewpoints.config";
 import { iscoRadius, horizonRadius, photonSphere } from "@/physics/kerr";
+import { DEFAULT_PARAMS } from "@/types/simulation";
 import { MAX_ZOOM, MIN_ZOOM } from "@/hooks/camera/types";
 
 const M = 1;
-const A_STAR = 0.5; // default spin the fact strings are written against
+const A_STAR = DEFAULT_PARAMS.spin;
 
 describe("viewpoint catalog", () => {
   it("ships at least the twelve tour scenes", () => {
@@ -70,10 +71,10 @@ describe("viewpoint catalog", () => {
 
     for (const vp of VIEWPOINTS) {
       // The shader receives r = zoom * 2 * M, and yanks any origin closer
-      // than rh * 1.5 back out to it.
+      // than rh * 1.01 back out to it.
       const r = vp.camera.zoom * 2 * M;
       expect(r, `${vp.id} above the horizon clamp`).toBeGreaterThan(
-        horizon * 1.5,
+        horizon * 1.01,
       );
       expect(r, `${vp.id} outside the disk inner edge`).toBeGreaterThan(isco);
       expect(horizon).toBeLessThan(photon);

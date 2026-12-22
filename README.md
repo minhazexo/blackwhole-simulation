@@ -1,61 +1,39 @@
 # Interactive Black Hole Simulation
 
-A scientifically accurate, real-time relativistic ray-marching engine for visualizing Kerr black holes at near-extremal spin ($a=0.999$). Built with **Next.js 14**, **WebGL 2.0 (High Compatibility)**, **WebGPU (Performance Roadmap)**, and **Rust (Physics Kernel)**.
+Explore a rotating black hole from a movable camera. Light follows Kerr null geodesics, so one disk can appear above, below and across the shadow. The temperature scale, gas texture and exposure are chosen for a visible-light illustration.
 
----
+[Read the physics guide](./docs/PHYSICS.md) for the equations, experiments and model limitations.
 
-## Technical Specifications
+## Guided tour
 
-| Domain         | Technology                                    | Implementation          |
-| :------------- | :-------------------------------------------- | :---------------------- |
-| **Framework**  | Next.js 14 (App Router), React 18             | Orchestration           |
-| **Physics**    | Rust (WASM), f64 precision                    | Gravitas-Core Kernel    |
-| **Rendering**  | WebGL 2.0 (Primary) / WebGPU (Alpha)          | Geodesic Ray-Marcher    |
-| **Integrator** | Adaptive RKF45 (Rust) / Velocity-Verlet (GPU) | 2nd-Order Symplectic    |
-| **Memory**     | SharedArrayBuffer (Zero-Copy)                 | Offset-Matched Protocol |
-| **Tooling**    | Bun, Rust (uv/cargo), wasm-pack               | High-Performance Stack  |
+Select **Guided tour** to visit 12 viewpoints in 3 minutes and 36 seconds. Try **Bardeen’s Gaze** to see how the far side of the disk appears above and below the shadow.
 
----
+- Jump to a view with **Chapters** or the timeline. Swipe left or right, press the arrow keys, or use `[` and `]` to step through the scenes.
+- Press Space to pause the camera and Escape to close a panel or exit the tour. Tap the sky to hide or reveal the controls.
+- Open **Physics** to hold the camera still and compare negative, zero and positive spin. Watch the inner edge of the disk move, then choose **Restore** to return to your original spin.
+- With reduced motion enabled, the tour starts paused. You can step through still views or press play for an automatic slideshow.
 
-## Core Engineering Features
+Playback temporarily uses the optical view with lensing at 1, the accretion disk and Doppler beaming enabled. It restores your settings and camera on exit. **Settings → Modules** also offers individual views, **Orbit Tour** and **Infall Dive**.
 
-- **Relativistic Ray-Marching**: Solves curved spacetime geodesics using a numerically regularized **Kerr-Schild Metric** for horizon stability.
-- **Hybrid Performance Strategy**: Distributes workload across hardware layers—CPU (Logic), GPU (Pixels), and Rust (Math).
-- **Temporal Anti-Aliasing (TAA)**: Custom reprojection pass with **Variance Clipping** in YCoCg color space to eliminate ray-marching noise.
-- **Adaptive Quality System**: Detects hardware tiers (e.g., Intel Iris Xe) and dynamically adjust resolution and step counts.
-- **True 3D Spacetime Analytics**: Mathematically rigorous 3D volumetric metric grids mapping coordinate-invariant curvature and frame-dragging fields.
-- **Spectral Basis Rendering**: Utilizes pre-computed Planckian LUTs to render physically accurate Doppler/Gravitational redshift.
+## Watch light arrive at different times
 
----
+Open **Settings → Physics → Accretion Dynamics**. Enable **Orbiting hot spot**, press **Pause**, then compare the scene with **Light travel time** on and off. Longer paths show the disk at earlier moments. Both settings are saved in the URL. Use `/#paused=true&hotSpot=true` to start with the tracer visible.
 
-## System Architecture
+## How it works
 
-The engine utilizes a **Zero-Copy Reactive Data Pipeline**. High-precision physics and high-throughput rendering communicate over a **SharedArrayBuffer** to eliminate serialization overhead.
+- Next.js 16 and React 19 provide the controls, telemetry and guided tour.
+- Rust compiled to WebAssembly computes the radial disk temperature profile and analytical shadow guide. The browser worker shares telemetry and transfers a new profile when spin changes.
+- WebGL 2 traces rays backward in the camera frame using a fourth-order Runge–Kutta–Nyström integrator. It samples the gas at the emission time along each ray, combining thermal emission, gravitational and Doppler shifts, foreground absorption and a lensed sky.
+- WebGPU is experimental. Use `?webgpu=true` to request it on a supported browser. It shares the orbit equations and disk profile with the default renderer and uses simpler sky, gas and post-processing effects.
 
-```text
-.
-├── docs/                   # Scientific Specs, Architecture, & Performance Reports
-├── physics-engine/         # Rust Physics Kernel (WASM)
-│   ├── gravitas-core/      # Core Math Library (Metric Tensors, RKF45)
-│   └── gravitas-wasm/      # WASM FFI layer & SAB Protocol
-└── src/
-    ├── app/                # Next.js 14 Application Entry
-    ├── rendering/          # WebGL/WebGPU Pipeline (TAA, Bloom, Adaptive Resolution)
-    ├── shaders/            # GPU Geodesic Kernels (Velocity-Verlet)
-    ├── workers/            # Multi-threaded Physics Host (75Hz Active / 1Hz Idle)
-    └── engine/             # Direct WASM/SAB Bridge
-```
-
-> For a complete breakdown of the mathematical framework and performance optimizations, see the [**System Architecture Documentation**](./docs/ARCHITECTURE.md).
-
----
+See [the architecture guide](./docs/ARCHITECTURE.md) for the active code paths and buffer layouts.
 
 ## Installation & Deployment
 
 ### Prerequisites
 
-- **Bun** (v1.2+)
-- **Rust Toolchain** (latest stable)
+- **Bun** (1.4.3+) and **Node.js** (20+)
+- **Rust** (stable) with the wasm32-unknown-unknown target
 - **wasm-pack**
 
 ### Local Setup
@@ -64,10 +42,7 @@ The engine utilizes a **Zero-Copy Reactive Data Pipeline**. High-precision physi
 # 1. Install frontend dependencies
 bun install
 
-# 2. Build the Physics Engine (WASM)
-bun run build:wasm
-
-# 3. Start the high-performance dev server
+# 2. Compile WebAssembly and start the development server
 bun run dev
 ```
 

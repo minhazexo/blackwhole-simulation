@@ -16,6 +16,10 @@ export interface SimulationParams {
   spin: number;
   diskDensity: number;
   diskTemp: number;
+  /** A Gaussian emission tracer on a circular orbit outside the ISCO. */
+  hotSpot?: boolean;
+  /** Each ray samples the moving disk at its own emission time by default. */
+  lightTravelTime?: boolean;
   lensing: number;
   paused: boolean;
   zoom: number;
@@ -41,6 +45,8 @@ export const DEFAULT_PARAMS: SimulationParams = {
   diskDensity: REFERENCE_SHOT.disk.density,
   diskTemp: REFERENCE_SHOT.disk.temperatureK,
   lensing: REFERENCE_SHOT.lensingStrength,
+  hotSpot: false,
+  lightTravelTime: true,
   paused: false,
   zoom: REFERENCE_SHOT.camera.distance,
   autoSpin: SIMULATION_CONFIG.autoSpin.default,
@@ -56,6 +62,13 @@ export const DEFAULT_PARAMS: SimulationParams = {
   verticalAngle: REFERENCE_SHOT.camera.verticalAngleDeg,
   roll: REFERENCE_SHOT.camera.rollDeg,
 };
+
+/** Shared WebGL/WGSL mask. Zero gives the physical timing and unmarked disk. */
+export function diskFlags(
+  params: Pick<SimulationParams, "hotSpot" | "lightTravelTime">,
+): number {
+  return (params.hotSpot ? 1 : 0) | (params.lightTravelTime === false ? 2 : 0);
+}
 
 export interface MouseState {
   x: number;

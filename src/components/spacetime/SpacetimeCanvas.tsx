@@ -16,10 +16,7 @@ import {
 } from "@/physics/kerr";
 
 type VisualizationMode =
-  | "volumetric"
-  | "ergosphere"
-  | "lightcones"
-  | "framedrag";
+  "volumetric" | "ergosphere" | "lightcones" | "framedrag";
 
 interface SpacetimeCanvasProps {
   mass?: number;
@@ -74,104 +71,29 @@ export function SpacetimeCanvas({
         position: "relative",
         width: "100%",
         height: "100%",
-        minHeight: 400,
+
         background: "#0a0a12",
-        borderRadius: 8,
+
         overflow: "hidden",
       }}
     >
-      {/* Controls overlay */}
-      <div
-        style={{
-          position: "absolute",
-          bottom: 100,
-          left: 24,
-          zIndex: 10,
-          display: "flex",
-          gap: 8,
-          flexDirection: "column",
-          pointerEvents: "auto",
-        }}
-      >
-        <div
-          style={{
-            background: "rgba(0,0,0,0.7)",
-            borderRadius: 6,
-            padding: "8px 14px",
-            color: "#e0e0e0",
-            fontFamily: "'JetBrains Mono', monospace",
-            fontSize: 11,
-            letterSpacing: "0.1em",
-            textTransform: "uppercase",
-          }}
-        >
-          {modeLabels[mode]}
-        </div>
-        <button
-          onClick={cycleMode}
-          style={{
-            background: "rgba(60,60,100,0.6)",
-            border: "1px solid rgba(100,100,180,0.4)",
-            borderRadius: 4,
-            padding: "6px 12px",
-            color: "#c0c0ff",
-            fontFamily: "'JetBrains Mono', monospace",
-            fontSize: 10,
-            cursor: "pointer",
-            letterSpacing: "0.05em",
-          }}
-        >
-          NEXT MODE
-        </button>
-        <button
-          onClick={() => setWireframe((w) => !w)}
-          style={{
-            background: wireframe
-              ? "rgba(80,120,80,0.6)"
-              : "rgba(60,60,100,0.6)",
-            border: "1px solid rgba(100,100,180,0.4)",
-            borderRadius: 4,
-            padding: "6px 12px",
-            color: "#c0c0ff",
-            fontFamily: "'JetBrains Mono', monospace",
-            fontSize: 10,
-            cursor: "pointer",
-            letterSpacing: "0.05em",
-          }}
-        >
-          {wireframe ? "SOLID" : "WIREFRAME"}
-        </button>
-      </div>
-
-      {/* Parameter display */}
-      <div
-        style={{
-          position: "absolute",
-          bottom: 100,
-          right: 24,
-          zIndex: 10,
-          background: "rgba(0,0,0,0.7)",
-          borderRadius: 6,
-          padding: "8px 14px",
-          color: "#888",
-          fontFamily: "'JetBrains Mono', monospace",
-          fontSize: 10,
-          lineHeight: 1.6,
-          pointerEvents: "none",
-        }}
-      >
+      <div className="spacetime-tools">
+        <span>{modeLabels[mode]} · illustrative</span>
         <div>
-          M = <span style={{ color: "#e0e0e0" }}>{mass.toFixed(2)}</span>
+          <button onClick={cycleMode}>Next mode</button>
+          {(mode === "ergosphere" || mode === "lightcones") && (
+            <button
+              aria-pressed={wireframe}
+              onClick={() => setWireframe((w) => !w)}
+            >
+              Wireframe
+            </button>
+          )}
         </div>
-        <div>
-          a* = <span style={{ color: "#c0c0ff" }}>{spin.toFixed(3)}</span>
-        </div>
-        <div>
-          r_h ={" "}
-          <span style={{ color: "#ff8866" }}>
-            {horizonRadius(mass, spin).toFixed(3)}M
-          </span>
-        </div>
+        <span>
+          {mass.toFixed(1)} M☉ · a* {spin.toFixed(2)} · r₊{" "}
+          {horizonRadius(1, spin).toFixed(2)} M
+        </span>
       </div>
 
       <Canvas
@@ -191,37 +113,48 @@ export function SpacetimeCanvas({
         <Suspense fallback={null}>
           {mode === "volumetric" && <VolumetricGrid mass={mass} spin={spin} />}
 
-          {mode === "ergosphere" && (
-            <ErgosphereMesh mass={mass} spin={spin} opacity={0.3} />
-          )}
+          <group scale={1 / mass}>
+            {mode === "ergosphere" && (
+              <ErgosphereMesh
+                wireframe={wireframe}
+                mass={mass}
+                spin={spin}
+                opacity={0.3}
+              />
+            )}
 
-          {mode === "lightcones" && (
-            <>
-              <LightCones mass={mass} spin={spin} />
-              {/* Reference horizon sphere */}
-              <mesh>
-                <sphereGeometry
-                  args={[horizonRadius(mass, spin), 24, 24]}
+            {mode === "lightcones" && (
+              <>
+                <LightCones
+                  coneScale={0.8 * mass}
+                  wireframe={wireframe}
+                  mass={mass}
+                  spin={spin}
                 />
-                <meshBasicMaterial color="#000000" />
-              </mesh>
-            </>
-          )}
+                {/* Reference horizon sphere */}
+                <mesh>
+                  <sphereGeometry args={[horizonRadius(mass, spin), 24, 24]} />
+                  <meshBasicMaterial color="#000000" />
+                </mesh>
+              </>
+            )}
 
-          {mode === "framedrag" && (
-            <>
-              <FrameDragField mass={mass} spin={spin} />
-              <mesh>
-                <sphereGeometry
-                  args={[horizonRadius(mass, spin), 24, 24]}
+            {mode === "framedrag" && (
+              <>
+                <FrameDragField
+                  arrowScale={3 * mass * mass}
+                  mass={mass}
+                  spin={spin}
                 />
-                <meshBasicMaterial color="#111" />
-              </mesh>
-            </>
-          )}
-
+                <mesh>
+                  <sphereGeometry args={[horizonRadius(mass, spin), 24, 24]} />
+                  <meshBasicMaterial color="#111" />
+                </mesh>
+              </>
+            )}
+          </group>
           {/* Reference rings (skip in volumetric mode -- it has its own scaled system) */}
-          {mode !== "volumetric" && <ReferenceRings mass={mass} spin={spin} />}
+          {mode !== "volumetric" && <ReferenceRings mass={1} spin={spin} />}
         </Suspense>
 
         <OrbitControls
@@ -257,7 +190,7 @@ function GroundGrid() {
  * These are drawn as thin circles in the equatorial plane.
  */
 function ReferenceRings({ mass, spin }: { mass: number; spin: number }) {
-  const isco = iscoRadius(mass, spin);
+  const isco = iscoRadius(mass, spin, spin >= 0);
   const rPh = photonSphere(mass, spin);
   // Ergosphere at equator (cosTheta = 0)
   const rErgo = ergosphereRadius(mass, spin, 0);

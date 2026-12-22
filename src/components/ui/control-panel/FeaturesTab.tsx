@@ -30,6 +30,7 @@ const renderToggle = ({
     <button
       key={key}
       onClick={onClick}
+      aria-pressed={isActive}
       className={`
         flex items-center gap-2 p-1.5 px-2 rounded-lg border transition-all duration-300 relative group/btn overflow-hidden w-full
         ${
@@ -45,12 +46,12 @@ const renderToggle = ({
         />
       )}
       <span
-        className={`text-[7.5px] uppercase font-black tracking-[0.1em] truncate transition-colors duration-300 ${isActive ? "text-white" : "text-white/70"}`}
+        className={`text-[10px] uppercase font-black tracking-[0.1em] truncate transition-colors duration-300 ${isActive ? "text-white" : "text-white/70"}`}
       >
         {label}
       </span>
       <div
-        className={`ml-auto w-4.5 h-2 rounded-full border transition-all duration-300 shrink-0 relative ${
+        className={`ml-auto w-[18px] h-2 rounded-full border transition-all duration-300 shrink-0 relative ${
           isActive
             ? "bg-white/20 border-white/30"
             : "bg-white/5 border-white/10"
@@ -101,7 +102,7 @@ export const FeaturesTab = ({
               icon: Zap,
             },
             {
-              label: "Photon Sphere",
+              label: "Lensed Ring Glow",
               key: "photonSphereGlow" as const,
               icon: Sun,
             },
@@ -111,7 +112,7 @@ export const FeaturesTab = ({
               icon: Star,
             },
             {
-              label: "Volumetric Bloom",
+              label: "Bloom",
               key: "bloom" as const,
               icon: Sparkles,
             },
@@ -121,7 +122,7 @@ export const FeaturesTab = ({
               icon: Zap,
             },
             {
-              label: "Gravitational Redshift",
+              label: "Redshift Heatmap",
               key: "gravitationalRedshift" as const,
               icon: Activity,
             },
@@ -202,13 +203,13 @@ export const FeaturesTab = ({
                       }}
                     />
                   </div>
-                  <span className="text-[7px] font-mono text-white/40 whitespace-nowrap">
+                  <span className="text-[10px] font-mono text-white/40 whitespace-nowrap">
                     {tourIndex + 1}/{tourTotal}
                   </span>
                 </div>
               )}
 
-            <p className="text-[7px] text-white/25 uppercase tracking-[0.15em] leading-relaxed">
+            <p className="text-[10px] text-white/65 uppercase tracking-[0.15em] leading-relaxed">
               Visits all {VIEWPOINTS.length} viewpoints in order, dwelling{" "}
               {TOUR_DWELL_SECONDS}s each. Use [ ] to change scene, Space to
               hold, Esc to exit.
@@ -229,7 +230,7 @@ export const FeaturesTab = ({
                 <button
                   key={vp.id}
                   onClick={() => onStartViewpoint?.(vp.id)}
-                  className={`group relative py-1.5 px-2 rounded-lg border text-[7px] uppercase tracking-wider transition-all duration-300 active:scale-95 text-left leading-tight ${
+                  className={`group relative py-1.5 px-2 rounded-lg border text-[10px] uppercase tracking-wider transition-all duration-300 active:scale-95 text-left leading-tight ${
                     isActive
                       ? `bg-white/15 text-white border-white/40 shadow-[0_0_10px_rgba(255,255,255,0.15)]`
                       : `bg-white/[0.04] text-white/60 border-white/[0.06] hover:bg-white/[0.1] hover:border-white/20 hover:text-white`
@@ -247,7 +248,7 @@ export const FeaturesTab = ({
                   <span className="block font-black tracking-[0.15em]">
                     {vp.name}
                   </span>
-                  <span className="block mt-0.5 text-[6px] tracking-[0.1em] text-white/30 group-hover:text-white/50 normal-case">
+                  <span className="block mt-0.5 text-[10px] tracking-[0.1em] text-white/60 group-hover:text-white/50 normal-case">
                     {vp.subtitle}
                   </span>
                   {isActive && (
